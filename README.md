@@ -2,7 +2,7 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 0** establishes the monorepo, local tooling, and architecture. The service and UI milestones below track implementation progress.
+**Phase 1** adds local Compose infrastructure, PostgreSQL migrations, a demo seed, and the S3 client. The service and UI milestones below track implementation progress.
 
 ## Engineering highlights
 
@@ -53,16 +53,24 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-Run `bun run lint`, `bun run typecheck`, or `bun test` individually while developing. The tests exercise the repository scaffold. Phase 1 adds the Docker Compose infrastructure quick start. Phase 10 adds the full-stack Compose workflow.
+Copy [.env.example](.env.example) to `.env` and set local database and MinIO credentials as described in the [operations guide](docs/operations.md#local-compose-infrastructure). Run:
 
-Copy [.env.example](.env.example) to `.env` when configuring local services. It defines the expected web origin and API port, PostgreSQL and Redis connection settings, S3 endpoints and bucket settings, and byte limits for uploads and quotas. Credential fields are blank. The local demo account and its sign-in instructions will be documented with the authenticated seed flow.
+```sh
+docker compose up -d --build --wait postgres redis minio
+docker compose run --rm --build --no-deps minio-init
+bun run db:migrate
+bun run db:seed
+bun run test:integration
+```
+
+The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. The auth screens arrive in later phases.
 
 Screenshots will be added when the dashboard runs against real API data. The [dashboard design plan](docs/dashboard-design.md) describes the intended layout and interaction states.
 
 ## Milestones
 
 - [x] Phase 0. Planning, workspace scaffold, and tooling
-- [ ] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
+- [x] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
 - [ ] Phase 2. Authentication, security, and API core
 - [ ] Phase 3. Folder hierarchy, file metadata, search, and activity
 - [ ] Phase 4. Resumable multipart uploads
@@ -76,6 +84,8 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 ## Documentation
 
 - [Architecture plan](docs/architecture.md)
+- [Database schema and migrations](docs/database.md)
+- [Local operations and S3 setup](docs/operations.md)
 - [Dashboard design plan](docs/dashboard-design.md)
 - [ADR 001 · Direct multipart uploads](docs/adr/001-direct-presigned-multipart-uploads.md)
 - [ADR 002 · Immutable versions and restores](docs/adr/002-immutable-version-object-keys-and-restore-strategy.md)

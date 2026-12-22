@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system agreed during Phase 0. The workspace is scaffolded. Each domain phase will add its implemented contracts and verification results here.
+This document describes the target system. Phase 1 implements the PostgreSQL schema, storage client, and local Compose infrastructure. Each domain phase adds its implemented contracts and verification results here.
 
 ```mermaid
 flowchart TD
@@ -33,6 +33,10 @@ flowchart TD
 | `packages/shared` | Provide browser-safe Zod schemas, DTOs, and error contracts. |
 | `packages/db` | Own SQL migrations, parameterized queries, and transaction helpers. |
 | `packages/storage` | Own S3 client construction, object-key rules, streaming, and presigning. |
+
+## Local infrastructure
+
+Docker Compose provides persistent PostgreSQL, Redis, and MinIO services with health checks. A one-shot init job provisions the private MinIO bucket. PostgreSQL applies checked-in SQL under a migration lock, and the S3 client separates the service endpoint from the browser signing endpoint. [Database schema and migrations](database.md) · [Environment and Compose topology](operations.md)
 
 ## Authentication and authorization
 

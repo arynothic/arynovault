@@ -15,7 +15,10 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "check": "bun run lint && bun run typecheck && bun run test"
+    "check": "bun run lint && bun run typecheck && bun run test",
+    "db:migrate": "bun packages/db/src/migrate.ts",
+    "db:seed": "bun packages/db/src/seed.ts",
+    "test:integration": "CLOUDVAULT_INTEGRATION=1 bun test integration.test.ts"
   },
   "devDependencies": {
     "bun-types": "1.4.5",

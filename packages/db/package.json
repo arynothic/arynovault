@@ -1,5 +1,9 @@
 {
   "name": "@cloudvault/db",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "postgres": "3.4.9"
+  }
 }
