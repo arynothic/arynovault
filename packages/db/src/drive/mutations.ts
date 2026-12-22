@@ -2,13 +2,13 @@ import type { ActivityEvent, CopyFolderInput, CreateFolderInput, UpdateDriveItem
 import type { TransactionSql } from "postgres";
 import type { Database } from "../database";
 import { DriveError } from "./cursor";
-import { itemColumns, lineage, presentDriveItem, requireFolder, requireItem, type DriveRow } from "./items";
+import { itemColumns, lineage, presentDriveItem, requireFolder, requireItem, type DriveRow, type DriveSql } from "./items";
 
 type Tx = TransactionSql<{ bigint: bigint }>;
 type ItemRef = Pick<DriveRow, "id" | "name">;
 
 export async function appendDriveActivity(
-  sql: Tx,
+  sql: DriveSql,
   ownerId: string,
   actorId: string,
   item: ItemRef,
@@ -21,11 +21,19 @@ export async function appendDriveActivity(
   `;
 }
 
-/** All topology writers lock the owner before observing ancestry or changing parent links. */
+/** All topology and quota writers take this lock before reading or changing drive state. */
+export async function lockDriveOwner(sql: DriveSql, ownerId: string) {
+  const [owner] = await sql<{ quotaBytes: bigint; usedBytes: bigint; reservedBytes: bigint }[]>`
+    SELECT quota_bytes AS "quotaBytes", used_bytes AS "usedBytes", reserved_bytes AS "reservedBytes"
+    FROM users WHERE id = ${ownerId} FOR UPDATE
+  `;
+  if (!owner) throw new DriveError("NOT_FOUND", "This drive could not be found.");
+  return owner;
+}
+
 async function withDriveLock<T>(database: Database, ownerId: string, operation: (sql: Tx) => Promise<T>) {
   return database.begin(async (sql) => {
-    const [owner] = await sql`SELECT id FROM users WHERE id = ${ownerId} FOR UPDATE`;
-    if (!owner) throw new DriveError("NOT_FOUND", "This drive could not be found.");
+    await lockDriveOwner(sql, ownerId);
     return operation(sql);
   });
 }

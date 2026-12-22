@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { createStorageClients, readStorageConfig, versionObjectKey } from "../src/index";
 
-test("stock AWS configuration uses regional S3 addressing", () => {
+test("stock AWS configuration uses regional S3 addressing", async () => {
   const config = readStorageConfig({ S3_BUCKET: "cloudvault", AWS_REGION: "eu-west-1" });
   expect(config).toEqual({ bucket: "cloudvault", region: "eu-west-1", forcePathStyle: false });
   const { bucket, client, presigningClient } = createStorageClients(config);
   try {
     expect(bucket).toBe(config.bucket);
-    expect(presigningClient).toBe(client);
+    expect(await presigningClient.config.requestChecksumCalculation()).toBe("WHEN_REQUIRED");
   } finally {
     client.destroy();
+    presigningClient.destroy();
   }
 });
 

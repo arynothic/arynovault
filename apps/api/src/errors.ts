@@ -1,4 +1,4 @@
-import { DriveError } from "@cloudvault/db";
+import { DriveError, UploadError } from "@cloudvault/db";
 import type { ErrorCode, ErrorResponse, FieldIssue } from "@cloudvault/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -31,11 +31,24 @@ export async function withDependencyDeadline<T>(work: PromiseLike<T>, timeoutMs 
   }
 }
 
+const uploadStatuses: Partial<Record<UploadError["code"], number>> = {
+  NOT_FOUND: 404,
+  UPLOAD_TOO_LARGE: 413,
+  UPLOAD_TYPE_MISMATCH: 400,
+  INVALID_UPLOAD_PART: 400,
+  UPLOAD_EXPIRED: 410,
+  UPLOAD_STORAGE_ERROR: 503,
+};
+
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof DriveError) {
     const status = error.code === "NOT_FOUND" ? 404 : error.code === "INVALID_CURSOR" ? 400 : 409;
     return new ApiError(status, error.code, error.message);
+  }
+
+  if (error instanceof UploadError) {
+    return new ApiError(uploadStatuses[error.code] ?? 409, error.code, error.message);
   }
 
   const code = error instanceof Error && "code" in error ? error.code : undefined;
@@ -68,5 +81,6 @@ export function sendError(error: unknown, request: FastifyRequest, reply: Fastif
     error: { code: mapped.code, message: mapped.message, requestId: request.id },
   };
   if (mapped.issues) body.error.issues = mapped.issues;
+  if (mapped.code === "UPLOAD_BUSY") reply.header("Retry-After", "1");
   return reply.code(mapped.status).send(body);
 }

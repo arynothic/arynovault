@@ -84,7 +84,8 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Optional SDK origin and optional distinct browser origin. |
 | `S3_FORCE_PATH_STYLE` | Boolean override. Defaults to true with a custom endpoint or false with AWS regional endpoints. |
 | `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota in bytes, used by registration and the demo seed. Defaults to 1 GiB. |
-| `UPLOAD_MAX_FILE_BYTES` | Planned upload size ceiling. The template sets 1 GiB. |
+| `UPLOAD_MAX_FILE_BYTES` | Enforced upload size ceiling. The template sets 1 GiB. |
+| `UPLOAD_TTL_SECONDS`, `UPLOAD_PRESIGN_SECONDS`, `UPLOAD_MAX_ACTIVE`, `UPLOAD_INIT_LIMIT` | See [multipart upload operations](#multipart-upload-operations). |
 | `DEMO_PASSWORD` | Local seed password, required only when running the seed. |
 
 ## Testing and troubleshooting
@@ -95,10 +96,20 @@ bun run check
 bun run test:integration
 ```
 
-The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, PostgreSQL drive mutations and concurrent folder moves, Redis primitives, and signed requests against the private MinIO bucket. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
+The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, PostgreSQL drive mutations and concurrent folder moves, Redis primitives, signed requests against the private MinIO bucket, and the full multipart interruption and recovery scenario. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.
 - **Bucket does not exist.** Run `docker compose run --rm --build --no-deps minio-init` after MinIO is healthy.
 - **CORS preflight fails.** Match `WEB_ORIGIN` to the browser's exact origin and recreate MinIO after changing it.
 - **A signature fails when opened in the browser.** Verify `S3_PUBLIC_ENDPOINT`, the host port, and that the request keeps the signed host and path.
+
+## Multipart upload operations
+
+`UPLOAD_MAX_FILE_BYTES` defaults to 1 GiB and is capped at 5 TiB for S3-compatible deployments. `UPLOAD_TTL_SECONDS` defaults to 86,400 seconds. `UPLOAD_PRESIGN_SECONDS` defaults to 300 seconds and a URL expires no later than the session. `UPLOAD_MAX_ACTIVE` defaults to 32 live reservations per owner. `UPLOAD_INIT_LIMIT` defaults to 30 initialization requests per owner per minute. Apply the upload migration before starting the API.
+
+The storage identity needs bucket-level multipart listing and object-level create, complete, list-parts, abort, read metadata, and delete access for CloudVault’s object prefix. AWS uses `s3:ListBucketMultipartUploads` for recovery by key and `s3:ListMultipartUploadParts` for part enumeration. Allow the service to distinguish an absent object from a denied metadata request. AWS returns 404 for a missing object when the identity has `s3:ListBucket`. Conditional writes protect existing objects on the same key. If bucket versioning is enabled, grant `s3:DeleteObjectVersion` for unpublished object cleanup. [AWS multipart permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuAndPermissions.html) · [HEAD response behavior](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)
+
+Presigned parts bind `Content-Length`. Clients send a Blob of the returned size and let the browser generate the header. The CORS configuration exposes `ETag`. A browser receives a direct part URL, while the API uses its internal origin for enumeration, completion, and cancellation. Store the SDK connection to PostgreSQL directly or use session pooling. Session advisory locks require a pinned PostgreSQL backend.
+
+A repeated init with the same UUID can adopt a multipart upload created before a connection failure. If a completion times out, retry the same session ID. An object that already exists is verified by metadata and size before publishing its version. If cleanup fails, the reservation is retained while the session is aborting. Retrying DELETE completes the cleanup. Use the provider’s incomplete-multipart lifecycle rule as a storage-side safeguard for abandoned provider sessions. Run `bun run uploads:reap` to retry cleanup for a batch of up to 20 expired uploads. Phase 7 will schedule the same reaper routine and dispatch the durable upload outbox. [AWS incomplete upload lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)

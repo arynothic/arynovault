@@ -4,10 +4,13 @@ import Fastify, { LogController } from "fastify";
 import { createSessionGuard, registerAuthRoutes, type AuthDependencies } from "./auth";
 import type { ApiConfig } from "./config";
 import { registerDriveRoutes } from "./drive";
+import { registerUploadRoutes } from "./upload-routes";
+import type { UploadService } from "./upload-service";
 import { ApiError, dependencyUnavailable, sendError, withDependencyDeadline } from "./errors";
 
 interface ApiDependencies extends AuthDependencies {
   drive?: DriveRepository;
+  uploads?: UploadService;
   checkPostgres(): Promise<unknown>;
   checkRedis(): Promise<unknown>;
 }
@@ -82,9 +85,8 @@ export function createApi(config: ApiConfig, dependencies: ApiDependencies) {
   });
 
   registerAuthRoutes(app, config, dependencies);
-  if (dependencies.drive) {
-    const session = createSessionGuard(config, dependencies);
-    registerDriveRoutes(app, dependencies.drive, session.requireUser);
-  }
+  const session = createSessionGuard(config, dependencies);
+  if (dependencies.drive) registerDriveRoutes(app, dependencies.drive, session.requireUser);
+  if (dependencies.uploads) registerUploadRoutes(app, dependencies.uploads, session.requireUser, dependencies.authStore, config.uploads.initLimit);
   return app;
 }

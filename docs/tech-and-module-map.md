@@ -1,17 +1,17 @@
 # Technology and module map
 
-This map tracks the components implemented through Phase 3 and the boundaries established for later work.
+This map tracks the components implemented through Phase 4 and the boundaries established for later work.
 
 ## Workspace packages
 
 | Workspace | What and why | Where |
 | --- | --- | --- |
-| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) |
+| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) · [Upload routes](../apps/api/src/upload-routes.ts) |
 | `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
 | `apps/worker` | Workspace reserved for the BullMQ background process. | [Manifest](../apps/worker/package.json) |
 | `packages/shared` | Browser-safe Zod schemas, user DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Error codes](../packages/shared/src/errors.ts) |
 | `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
-| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) |
+| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) |
 
 ## Service dependencies
 
@@ -38,4 +38,8 @@ This map tracks the components implemented through Phase 3 and the boundaries es
 | `cloudvault:rate:auth:register:ip:{digest}` | Registration attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:auth:login:ip:{digest}` | Login attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:auth:login:email:{digest}` | Login attempts per address and normalized email. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
-| `objects/{ownerId}/{versionId}` | Immutable S3 payload key format reserved for upload and versioning. | [Key builder](../packages/storage/src/index.ts) |
+| `objects/{ownerId}/{versionId}` | Immutable S3 payload key format used by multipart upload and versioning. | [Key builder](../packages/storage/src/index.ts) |
+| `upload_sessions`, `upload_parts` | Durable quota reservations, idempotency and verified part metadata. | [Upload repository](../packages/db/src/uploads/index.ts) · [Migration](../packages/db/migrations/0003_uploads.sql) |
+| `file_versions`, `upload_outbox` | Immutable payload records and the post-upload worker handoff. | [Publish transaction](../packages/db/src/uploads/settle.ts) · [Migration](../packages/db/migrations/0003_uploads.sql) |
+| `cloudvault:upload:progress:{id}` | Short-lived verified part snapshot for progress polling. | [Redis progress](../apps/api/src/upload-progress.ts) |
+| `cloudvault:rate:upload:init:{digest}` | Initialization attempts per upload owner. | [Upload routes](../apps/api/src/upload-routes.ts) · [Atomic limiter](../apps/api/src/security-store.ts) |

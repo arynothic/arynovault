@@ -2,14 +2,14 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 3** adds an authenticated drive API with cycle-safe folder moves, keyset pagination, search, favorites, Trash, and activity history. The service and UI milestones below track implementation progress.
+**Phase 4** adds resumable direct-to-storage multipart uploads, atomic quota reservations, and retry-safe version publication. The service and UI milestones below track implementation progress.
 
 ## Engineering highlights
 
 - **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received, so reselecting a file after a refresh can resume at the first missing part.
 - **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the source version intact.
 - **Atomic quota enforcement.** The owner’s PostgreSQL row serializes reservations, completion, and reclamation. Trash and history count toward usage until purged.
-- **Recoverable processing.** A transactional outbox connects committed database changes to BullMQ. Retryable jobs produce thumbnails, verify checksums, and clean up abandoned data.
+- **Recoverable processing.** A transactional outbox records committed uploads for the BullMQ worker in Phase 7. Worker jobs will generate thumbnails, verify checksums, and clean up abandoned data.
 
 ## Target architecture
 
@@ -64,7 +64,7 @@ bun run test:integration
 bun run dev:api
 ```
 
-The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough).
+The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough) and test a resumable transfer with the [multipart walkthrough](docs/api.md#resume-walkthrough).
 
 Screenshots will be added when the dashboard runs against real API data. The [dashboard design plan](docs/dashboard-design.md) describes the intended layout and interaction states.
 
@@ -74,7 +74,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [x] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
 - [x] Phase 2. Authentication, security, and API core
 - [x] Phase 3. Folder hierarchy, file metadata, search, and activity
-- [ ] Phase 4. Resumable multipart uploads
+- [x] Phase 4. Resumable multipart uploads
 - [ ] Phase 5. Immutable versions, downloads, and previews
 - [ ] Phase 6. Sharing, permissions, and quota breakdown
 - [ ] Phase 7. Background processing and garbage collection

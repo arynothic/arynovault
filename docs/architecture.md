@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system. Phase 3 implements authenticated drive metadata, folder hierarchy, search, Trash, and activity on top of the HTTP API and storage infrastructure. Each domain phase adds its implemented contracts and verification results here.
+This document describes the target system. Phase 4 implements multipart uploads, quota reservations, and file version publication on top of the authenticated drive API. Each domain phase adds its implemented contracts and verification results here.
 
 ```mermaid
 flowchart TD
@@ -68,6 +68,58 @@ The API authenticates requests through the Redis session and scopes drive operat
 
 Drive queries page by a requested sort value plus UUID. Folder reads use parent-local indexes, and filename search uses a trigram index. Live views exclude rows in Trash and rows beneath trashed ancestors. Mutations insert activity in the same transaction as the change, so the activity feed reflects committed state. [Hierarchy decision](adr/004-folder-hierarchy-model.md) · [Drive API](api.md#drive-items-and-folders)
 
+## Resumable multipart upload
+
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant API
+    participant PG as PostgreSQL
+    participant Redis
+    participant S3 as S3 or MinIO
+    participant Worker as Phase 7 worker
+
+    Browser->>API: Init with request UUID and expected size
+    API->>Redis: Check initialization rate
+    API->>PG: Lock owner, reserve quota, insert session
+    API->>S3: Find or create multipart upload at immutable key
+    API->>PG: Save provider upload ID
+    Browser->>API: Presign a one-based part
+    API-->>Browser: Short-lived URL for exact part bytes
+    Browser->>S3: PUT part
+    Browser->>API: Acknowledge size and ETag
+    Browser->>API: Request status after an interruption
+    API->>S3: List all part pages
+    API->>PG: Reconcile verified part records
+    API->>Redis: Cache verified progress
+    API-->>Browser: Verified ranges to skip
+    Browser->>API: Complete after all ranges arrive
+    API->>PG: Mark session completing
+    API->>S3: Complete sorted parts and HEAD the unique object
+    API->>PG: Publish version, settle quota, append audit and outbox
+    API-->>Browser: Stable file and version IDs
+    PG-->>Worker: Durable outbox for verification and media jobs
+```
+
+### Atomic quota reservation
+
+```mermaid
+sequenceDiagram
+    participant A as Request A
+    participant B as Request B
+    participant PG as PostgreSQL
+    A->>PG: Lock owner row
+    B->>PG: Wait for the same row
+    A->>PG: Check used plus reserved bytes and insert reservation
+    A->>PG: Commit
+    PG-->>B: Grant lock with updated budget
+    B->>PG: Check remaining budget before writing
+```
+
+PostgreSQL stores the upload state and reservation before a control-plane call. A session-level PostgreSQL advisory lock serializes provider control for the same upload across API replicas. The API pins its connection during the operation and holds row locks only during its short SQL transactions. When completion succeeds, the final transaction updates metadata, charges bytes, inserts activity, and creates one durable outbox entry. A concurrent request that cannot take the upload lock gets a retryable response.
+
+Redis progress can expire or disappear. The default resume request queries the provider, verifies part lengths, and writes the resulting snapshot to PostgreSQL and Redis. The display polling option reads the cached or durable snapshot. An ETag identifies a storage part. The worker will compare a streamed SHA-256 digest with the optional expected digest.
+
 ## Failure and recovery targets
 
 | Event | Recovery |
@@ -75,8 +127,8 @@ Drive queries page by a requested sort value plus UUID. Folder reads use parent-
 | Part transfer or acknowledgment interrupted | List S3 parts, validate their sizes, and retry only incomplete or invalid parts. |
 | Browser refresh | Recover the durable session ID and file fingerprint from IndexedDB. Verify the chosen local file and reconcile with S3 before resuming. |
 | Duplicate completion or lost response | Return the committed result keyed by upload session. After an ambiguous S3 outcome, verify the unique target object before finalizing metadata. |
-| S3 abort fails or races with completion | Preserve a durable cleanup state, retry provider operations, and reconcile the terminal outcome before releasing reservations. |
+| S3 abort fails or races with completion | Preserve the aborting state and reservation until the provider confirms cleanup. The same cancel request or a later reaper pass can retry. |
 | Worker process stops mid-job | Retry with bounded concurrency and backoff. Use idempotent job outputs and record durable processing state. |
 | Queue publish interrupted after database commit | Re-dispatch the committed outbox event. Consumers handle duplicate delivery. |
 
-The [architecture decisions](../README.md#documentation) define the trade-offs. The multipart, restore, quota, sharing, and garbage collection sequence diagrams will accompany their implementation phases.
+The [architecture decisions](../README.md#documentation) define the trade-offs. Restore, sharing, and garbage collection sequence diagrams will accompany their implementation phases.

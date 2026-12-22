@@ -4,19 +4,19 @@ export const itemIdSchema = z.uuid().toLowerCase();
 export const itemKinds = ["folder", "file"] as const;
 export const driveCategories = ["folder", "image", "video", "document", "audio", "archive", "other"] as const;
 
-const nameSchema = z.string().trim().min(1).max(255).refine(
+export const driveNameSchema = z.string().trim().min(1).max(255).refine(
   (name) => name !== "." && name !== ".." && !/[\p{Cc}/\\]/u.test(name)
     && new TextEncoder().encode(name).length <= 255,
   "Use a name of at most 255 UTF-8 bytes without slashes or control characters.",
 );
 
 export const createFolderSchema = z.strictObject({
-  name: nameSchema,
+  name: driveNameSchema,
   parentId: itemIdSchema.nullable().default(null),
 });
 
 export const updateDriveItemSchema = z.strictObject({
-  name: nameSchema.optional(),
+  name: driveNameSchema.optional(),
   parentId: itemIdSchema.nullable().optional(),
   starred: z.boolean().optional(),
 }).refine(({ name, parentId, starred }) => name !== undefined || parentId !== undefined || starred !== undefined,
@@ -24,7 +24,7 @@ export const updateDriveItemSchema = z.strictObject({
 
 export const copyFolderSchema = z.strictObject({
   parentId: itemIdSchema.nullable().default(null),
-  name: nameSchema.optional(),
+  name: driveNameSchema.optional(),
 });
 
 export const drivePageSchema = z.strictObject({
@@ -66,7 +66,7 @@ export type Breadcrumb = Pick<DriveItem, "id" | "name" | "kind">;
 
 export const driveActions = [
   "folder_created", "item_renamed", "item_moved", "item_starred", "item_unstarred",
-  "item_trashed", "item_restored", "folder_copied", "folder_purged",
+  "item_trashed", "item_restored", "folder_copied", "folder_purged", "file_uploaded", "version_uploaded",
 ] as const;
 
 export interface ActivityEvent {

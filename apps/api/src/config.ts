@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { databaseUrl } from "@cloudvault/db";
+import { maxUploadObjectBytes } from "@cloudvault/shared";
 import { z } from "zod";
 
 function integer(fallback: string, min: number, max: number) {
@@ -24,6 +25,11 @@ const envSchema = z.object({
   AUTH_LOGIN_EMAIL_LIMIT: integer("5", 1, 10_000),
   AUTH_REGISTER_IP_LIMIT: integer("5", 1, 10_000),
   AUTH_MAX_PASSWORD_OPERATIONS: integer("4", 1, 32),
+  UPLOAD_MAX_FILE_BYTES: integer("1073741824", 1, maxUploadObjectBytes),
+  UPLOAD_TTL_SECONDS: integer("86400", 60, 604800),
+  UPLOAD_PRESIGN_SECONDS: integer("300", 1, 900),
+  UPLOAD_MAX_ACTIVE: integer("32", 1, 128),
+  UPLOAD_INIT_LIMIT: integer("30", 1, 1000),
 });
 
 function origins(values: string, production: boolean): string[] {
@@ -79,6 +85,13 @@ export function readApiConfig(input: Record<string, string | undefined> = proces
     databaseUrl: databaseUrl(env.DATABASE_URL).href,
     redisUrl: redis.href,
     defaultQuotaBytes: env.DEFAULT_STORAGE_QUOTA_BYTES,
+    uploads: {
+      maxFileBytes: env.UPLOAD_MAX_FILE_BYTES,
+      ttlSeconds: env.UPLOAD_TTL_SECONDS,
+      presignSeconds: env.UPLOAD_PRESIGN_SECONDS,
+      maxActive: env.UPLOAD_MAX_ACTIVE,
+      initLimit: env.UPLOAD_INIT_LIMIT,
+    },
     auth: {
       sessionTtlSeconds: env.AUTH_SESSION_TTL_SECONDS,
       rateWindowSeconds: env.AUTH_RATE_WINDOW_SECONDS,

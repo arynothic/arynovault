@@ -1,6 +1,6 @@
 # HTTP API
 
-The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, and activity. Later phases add uploads, versions, and sharing.
+The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, and multipart uploads. Later phases add version reads, restore, and sharing.
 
 ## Requests and errors
 
@@ -90,7 +90,7 @@ All drive routes require a valid session. The API derives the owner from the ses
 | `POST /api/v1/drive/items/:itemId/copy` | Live folder UUID, optional `{ name?, parentId? }` | `201 { item }`; copies a tree of visible folders |
 | `DELETE /api/v1/drive/items/:itemId/permanent` | Explicitly trashed folder UUID | `204`; permanently removes a folder-only tree |
 
-The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Metadata describes logical files. Multipart completion will publish file records in Phase 4. Copy and permanent purge currently accept folder-only trees. Content-backed copies and purges need version, quota, and object-store handling.
+The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Metadata describes logical files. Multipart completion publishes file records. Copy and permanent purge currently accept folder-only trees. Content-backed copies and purges need version, quota, and object-store handling.
 
 The list endpoint defaults to top-level `view=folder`. Supply `parentId` to list a specific live folder's direct children. Other views are `recent` for live items across the drive, `starred` for live favorites, and `trash` for topmost explicitly trashed items. `sort` accepts `name`, `size`, `type`, or `updated`. `order` accepts `asc` or `desc`. Folder listings default to name ascending. Global lists and search default to updated descending. `type` accepts `folder`, `image`, `video`, `document`, `audio`, `archive`, or `other`. `limit` defaults to 30 with a maximum of 100.
 
@@ -115,3 +115,66 @@ Use the returned `nextCursor` with the same view, filters, and sort. Null means 
 | `GET /api/v1/activity` | Optional `limit` and `cursor` | `200 { items, nextCursor }`, newest first |
 
 Search matches case-insensitive filename substrings. The server treats search wildcard characters literally. Activity records contain `id`, `actorId`, `itemId`, `itemName`, `action`, `details`, and `occurredAt`. Name and identifier snapshots remain available after folder purge. The [database guide](database.md#drive-and-activity-behavior) lists the activity and Trash rules.
+
+## Multipart uploads
+
+All upload routes require the owner’s session. Send an allowed `Origin` on mutation requests. The browser sends approved byte ranges directly to the returned object-storage URL, using a `PUT` with the exact part size. The browser supplies the signed `Content-Length` from the Blob body. Read the `ETag` response header after the PUT.
+
+| Method and route | Request | Success |
+| --- | --- | --- |
+| `POST /api/v1/uploads/init` | `{ requestId, name, size, mimeType?, parentId?, fileId?, sha256?, changeNote? }` | `201` with upload status. Reusing the same request UUID and metadata returns the existing reservation. |
+| `GET /api/v1/uploads/:id/status` | Optional `refresh=false` for display polling | `200` with upload status. The default reconciles active parts against S3. |
+| `POST /api/v1/uploads/:id/parts/:partNumber/presign` | Empty body, one-based part number | `200 { url, method, partNumber, size, expiresIn }` |
+| `POST /api/v1/uploads/:id/parts/:partNumber/complete` | `{ etag, size, sha256? }` | `204`. The acknowledgment is provisional until S3 confirms the part. |
+| `POST /api/v1/uploads/:id/complete` | Empty body | `200 { fileId, versionId, versionNumber }`. Retrying a committed result returns the same IDs. |
+| `DELETE /api/v1/uploads/:id` | Empty body | `204` after storage cleanup and reservation release. Repeating a successful abort returns `204`. |
+
+Sizes are integer byte counts. New files may specify a nullable `parentId`. A `fileId` targets an existing live file and preserves its logical name and location. Omit the destination folder for this flow. The API checks known extension and MIME pairs and accepts unknown formats as generic binary. The optional `sha256` fields contain lowercase or uppercase hexadecimal SHA-256 digests. Part digests are client claims. The optional whole-file digest is recorded as the expected value for background verification.
+
+Upload status includes `id`, `state`, `expectedSize`, `chunkSize`, `partCount`, `expiresAt`, `parts`, `uploadedBytes`, and a completion `result` that is null until publication. Each verified part includes `partNumber`, `etag`, and `size`. Use a default status request to resume a file. During `initializing`, retry the original init request. During `completing`, retry completion. Expired sessions cannot sign or acknowledge new parts. An empty file has zero parts and goes directly from initialization to completion.
+
+| Status | Upload error | Meaning |
+| --- | --- | --- |
+| 400 | `UPLOAD_TYPE_MISMATCH`, `INVALID_UPLOAD_PART` | The extension and MIME pair or the part bounds failed validation. |
+| 404 | `NOT_FOUND` | The upload or target is unavailable to the current owner. |
+| 409 | `QUOTA_EXCEEDED`, `UPLOAD_REQUEST_CONFLICT` | Insufficient byte quota or a request UUID was reused with different metadata. |
+| 409 | `UPLOAD_BUSY` | Another request controls the session or the active upload limit is reached. |
+| 409 | `UPLOAD_STATE_CONFLICT`, `UPLOAD_TARGET_UNAVAILABLE` | The state disallows this operation or the target needs to be restored. |
+| 409 | `UPLOAD_PARTS_INCOMPLETE` | Refresh the verified part list and transfer the missing or changed parts. |
+| 410 | `UPLOAD_EXPIRED` | The session deadline passed. |
+| 413 | `UPLOAD_TOO_LARGE` | The file exceeds the configured limit. |
+| 429 | `RATE_LIMITED` | The owner reached the upload initialization limit. |
+| 503 | `UPLOAD_STORAGE_ERROR` | The API could not confirm the storage operation. Retry the current action. |
+
+### Resume walkthrough
+
+Run the login step of the authentication walkthrough and keep its cookie jar. The example uses `curl` and `jq`. It creates an 8 MiB first part and a 1 MiB final part with the default chunk calculation.
+
+```bash
+cloudvault_api=http://localhost:3001/api/v1/uploads
+cloudvault_origin='Origin: http://localhost:3000'
+cloudvault_parts=$(mktemp -d)
+dd if=/dev/zero of="$cloudvault_parts/first" bs=1048576 count=8 status=none
+dd if=/dev/zero of="$cloudvault_parts/second" bs=1048576 count=1 status=none
+
+cloudvault_init=$(jq -n --arg requestId "$(bun -e 'console.log(crypto.randomUUID())')" \
+  '{requestId:$requestId,name:"example.bin",size:9437184,mimeType:"application/octet-stream"}')
+cloudvault_upload=$(curl -fsS -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" \
+  -H 'Content-Type: application/json' -d "$cloudvault_init" "$cloudvault_api/init" | jq -r .id)
+
+cloudvault_url=$(curl -fsS -X POST -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" \
+  "$cloudvault_api/$cloudvault_upload/parts/1/presign" | jq -r .url)
+curl -fsS -X PUT --upload-file "$cloudvault_parts/first" "$cloudvault_url"
+
+# A fresh status request observes part 1 even though the client omitted the acknowledgment.
+curl -fsS -b "$cloudvault_cookie_jar" "$cloudvault_api/$cloudvault_upload/status" | jq .parts
+
+cloudvault_url=$(curl -fsS -X POST -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" \
+  "$cloudvault_api/$cloudvault_upload/parts/2/presign" | jq -r .url)
+curl -fsS -X PUT -D "$cloudvault_parts/headers" --upload-file "$cloudvault_parts/second" "$cloudvault_url"
+cloudvault_etag=$(awk 'tolower($1) == "etag:" {sub(/\r$/, "", $2); print $2}' "$cloudvault_parts/headers")
+jq -n --arg etag "$cloudvault_etag" '{etag:$etag,size:1048576}' | \
+  curl -fsS -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" -H 'Content-Type: application/json' \
+  --data-binary @- "$cloudvault_api/$cloudvault_upload/parts/2/complete"
+curl -fsS -X POST -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" "$cloudvault_api/$cloudvault_upload/complete"
+```

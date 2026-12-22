@@ -59,10 +59,15 @@ export function createStorageClients(config: StorageConfig) {
   };
 
   const client = new S3Client(options);
-  // SigV4 includes the host. Sign with the endpoint the browser will actually request.
-  const presigningClient = config.publicEndpoint && config.publicEndpoint !== config.endpoint
-    ? new S3Client({ ...options, endpoint: config.publicEndpoint })
-    : client;
+  // Sign the browser host without SDK-generated checksums for bytes the API never receives.
+  const signingEndpoint = config.publicEndpoint ?? config.endpoint;
+  const presigningClient = config.endpoint !== undefined && signingEndpoint === config.endpoint
+    ? client
+    : new S3Client({
+      ...options,
+      ...(signingEndpoint === undefined ? {} : { endpoint: signingEndpoint }),
+      requestChecksumCalculation: "WHEN_REQUIRED",
+    });
 
   return { bucket: config.bucket, client, presigningClient };
 }
@@ -76,3 +81,5 @@ export function versionObjectKey(ownerId: string, versionId: string): string {
   }
   return `objects/${ownerId.toLowerCase()}/${versionId.toLowerCase()}`;
 }
+
+export { createMultipartStorage, type MultipartStorage, type StorageObject, type StoragePart } from "./multipart";

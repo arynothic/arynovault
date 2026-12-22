@@ -1,6 +1,6 @@
 # Database
 
-PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, and activity. Later migrations extend it with authorization, upload, version, and processing records.
+PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, and activity. Multipart upload sessions and immutable version records track transfers and committed payloads. Later migrations extend authorization and processing metadata.
 
 ```mermaid
 erDiagram
@@ -70,7 +70,7 @@ The drive-item primary key supports identity lookup. The composite unique key su
 
 ## Concurrency
 
-Drive mutations lock the owner row with `SELECT ... FOR UPDATE` before traversing or changing the tree. Phase 4 will use the same ordering for quota and file metadata changes. The schema enforces counter bounds as a final consistency check. [ADR 003](adr/003-quota-reservation-and-locking.md)
+Drive mutations lock the owner row with `SELECT ... FOR UPDATE` before traversing or changing the tree. Upload reservations and file publication use the same ordering. The schema enforces counter bounds as a final consistency check. [ADR 003](adr/003-quota-reservation-and-locking.md)
 
 ## Migrate and seed
 
@@ -81,6 +81,21 @@ bun run db:migrate
 bun run db:seed
 ```
 
-The runner reads numbered SQL files, including the [core schema](../packages/db/migrations/0001_core.sql) and [drive and activity migration](../packages/db/migrations/0002_drive.sql). The drive migration installs `pg_trgm` in `public`. The migration role needs permission to install it if absent. A transaction-scoped advisory lock serializes concurrent runs. The ledger must match a prefix of the current files and their checksums. The runner applies pending SQL and records it in one transaction. Add a new numbered migration to modify a deployed schema. Reserve non-transactional SQL operations for a separately designed migration mechanism.
+The runner reads numbered SQL files, including the [core schema](../packages/db/migrations/0001_core.sql), [drive and activity migration](../packages/db/migrations/0002_drive.sql), and [multipart migrations](../packages/db/migrations/0003_uploads.sql). The drive migration installs `pg_trgm` in `public`. The migration role needs permission to install it if absent. A transaction-scoped advisory lock serializes concurrent runs. The ledger must match a prefix of the current files and their checksums. The runner applies pending SQL and records it in one transaction. Add a new numbered migration to modify a deployed schema. Reserve non-transactional SQL operations for a separately designed migration mechanism.
 
 The local seed requires `DEMO_PASSWORD` and a loopback database URL. It creates the demo user and inserts `Projects` with a nested `Archive` folder. The seed uses fixed UUIDs and preserves existing seed rows and their hashes on rerun. The API login accepts the seeded account. The typed user repository relies on the email uniqueness constraint to resolve concurrent registrations at insert time. It initializes empty quota counters and needs no S3 objects.
+
+## Upload and version tables
+
+The [upload migration](../packages/db/migrations/0003_uploads.sql) adds these records.
+
+| Table | Purpose and invariants |
+| --- | --- |
+| `upload_sessions` | Durable owner-scoped upload state and quota reservation. The request UUID is unique per owner. The session fixes the key, expected size, part count, checksum claim, target, and expiration. Terminal rows retain their result for retry. |
+| `upload_parts` | ETag, exact byte size, optional client digest claim, and verification marker per session and part number. The provider snapshot replaces provisional progress. |
+| `file_versions` | Immutable payload identity and metadata per file. Unique indexes prevent reuse of the object key or a file’s version number. A trigger protects payload columns. The linked drive item’s `current_version_id` must identify one of its own versions. |
+| `upload_outbox` | A pending post-upload event keyed by version ID. Publication creates it with the matching version, audit event, and quota settlement. |
+
+Active sessions include `initializing`, `active`, `completing`, and `aborting`. These states own the reserved bytes. Finished sessions have `completed` or `aborted` state and own no reservation. Completion charges the version to used bytes. Abort releases the reservation after cleanup. The expiry partial index lets a reaper find pending sessions without scanning finished rows. The worker dispatcher will read `upload_outbox_pending_idx` when background processing is added.
+
+Session-level advisory locks are keyed by the upload ID. Provider operations pin the connection. Transactions cover local database work. Transactions that touch owner quota and upload state take the owner row lock first.
