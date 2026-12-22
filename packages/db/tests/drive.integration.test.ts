@@ -44,9 +44,9 @@ export async function verifyDrive(database: Database) {
   await drive.restore(owner, child.id);
   expect((await drive.list(owner, { view: "folder", parentId: separate.id, limit: 10 })).items[0]?.id).toBe(child.id);
 
-  await expect(drive.purgeFolder(owner, copied.id)).rejects.toMatchObject({ code: "ITEM_NOT_TRASHED" });
+  await expect(drive.purge(owner, copied.id)).rejects.toMatchObject({ code: "ITEM_NOT_TRASHED" });
   await drive.trash(owner, copied.id);
-  await drive.purgeFolder(owner, copied.id);
+  await drive.purge(owner, copied.id);
   await expect(drive.get(owner, copied.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
   expect((await drive.list(owner, { view: "trash", limit: 10 })).items).toEqual([]);
 
@@ -76,9 +76,9 @@ export async function verifyDrive(database: Database) {
   expect(bySize.items.map((item) => item.sizeBytes)).toEqual(["10", "20"]);
   await expect(drive.copyFolder(owner, root.id, { parentId: null })).rejects.toMatchObject({ code: "FOLDER_HAS_FILES" });
   await drive.trash(owner, root.id);
-  await expect(drive.purgeFolder(owner, root.id)).rejects.toMatchObject({ code: "FOLDER_HAS_FILES" });
   expect((await drive.search(owner, { q: "Budget", limit: 10 })).items).toEqual([]);
-  await drive.restore(owner, root.id);
+  await drive.purge(owner, root.id);
+  await expect(drive.get(owner, earlier)).rejects.toMatchObject({ code: "NOT_FOUND" });
 
   const activity = await drive.activity(owner, { limit: 2 });
   expect(activity.items).toHaveLength(2);

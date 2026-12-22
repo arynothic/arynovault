@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createUploadCleanup, storageCall, storageError } from "@cloudvault/jobs";
 import {
   expectedPartSize, requireActiveUpload, uploadResult, UploadError, type UploadRepository, type UploadRow,
 } from "@cloudvault/db";
@@ -12,18 +13,6 @@ interface UploadSettings {
   ttlSeconds: number;
   presignSeconds: number;
   maxActive: number;
-}
-
-export function storageError() {
-  return new UploadError("UPLOAD_STORAGE_ERROR", "Object storage could not confirm the operation. Try again.");
-}
-
-export async function storageCall<T>(run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch {
-    throw storageError();
-  }
 }
 
 function present(session: UploadRow, parts: UploadedPart[]): UploadStatus {
@@ -199,53 +188,6 @@ export function createUploadService(
   };
 }
 
-export function createUploadCleanup(repository: UploadRepository, storage: MultipartStorage, progress: UploadProgress) {
-  async function abort(ownerId: string, id: string) {
-    await repository.control(ownerId, id, async (session, control) => {
-      if (session.state === "aborted") return;
-      if (session.state === "completed") throw new UploadError("UPLOAD_STATE_CONFLICT", "A published upload cannot be canceled.");
-      await control.beginAbort();
-
-      await storageCall(async () => {
-        if (session.partCount > 0) {
-          const uploads = new Set(await storage.findMultipart(session.objectKey));
-          if (session.multipartId !== null) uploads.add(session.multipartId);
-          for (const multipartId of uploads) await storage.abort(session.objectKey, multipartId);
-          if ((await storage.findMultipart(session.objectKey)).length > 0) throw storageError();
-        }
-
-        const object = await storage.head(session.objectKey);
-        if (object) {
-          if (object.uploadId !== session.id) throw storageError();
-          await storage.deleteUnpublished(session.objectKey, object.providerVersionId);
-          if (await storage.head(session.objectKey)) throw storageError();
-        }
-      });
-
-      await control.finishAbort();
-      await progress.clear(id);
-    });
-  }
-
-
-  return {
-    abort,
-    /** The worker can retry individual expired sessions without losing the rest of a maintenance batch. */
-    async reapExpired(limit = 20) {
-      const expired = await repository.expired(limit);
-      const failed: string[] = [];
-      let aborted = 0;
-      for (const { ownerId, id } of expired) {
-        try {
-          await abort(ownerId, id);
-          aborted += 1;
-        } catch {
-          failed.push(id);
-        }
-      }
-      return { aborted, failed };
-    },
-  };
-}
-
 export type UploadService = ReturnType<typeof createUploadService>;
+
+export { createUploadCleanup, storageCall, storageError } from "@cloudvault/jobs";

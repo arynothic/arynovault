@@ -31,7 +31,7 @@ export async function verifySharing(database: Database, fixture: VersionFixture,
   const uploader = createUploadService(uploads, fixture.storage, fixture.progress, settings);
   const cleanup = createUploadCleanup(uploads, fixture.storage, fixture.progress);
   const versions = createVersionService({
-    versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"), storage: fixture.versions,
+    database, versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"), storage: fixture.versions,
     multipart: fixture.storage, progress: fixture.progress, settings,
   });
   const passwords = await createPasswordService(2);

@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import {
   expectedPartSize, presentVersion, requireActiveUpload, uploadResult, UploadError, VersionError,
-  type UploadRepository, type UploadRow, type VersionDeletion, type VersionRepository, type VersionRow,
+  type Database, type UploadRepository, type UploadRow, type VersionRepository, type VersionRow,
 } from "@cloudvault/db";
 import {
   singleCopyMaxBytes, textPreviewMaxBytes, type FilePreview, type ObjectAccess, type RestoreResponse, type VersionListQuery,
 } from "@cloudvault/shared";
 import { versionObjectKey, type MultipartStorage, type ReadObjectOptions, type StorageObject, type VersionStorage } from "@cloudvault/storage";
+import { purgeVersion } from "@cloudvault/jobs";
 import type { ApiConfig } from "./config";
 import { contentDisposition, previewKind } from "./preview-policy";
 import type { UploadProgress } from "./upload-progress";
@@ -22,6 +23,7 @@ function restorePlan(size: number) {
 }
 
 interface VersionServices {
+  database: Database;
   versions: VersionRepository;
   restores: UploadRepository;
   storage: VersionStorage;
@@ -30,7 +32,7 @@ interface VersionServices {
   settings: Pick<ApiConfig["uploads"], "ttlSeconds" | "maxActive"> & ApiConfig["versions"];
 }
 
-export function createVersionService({ versions, restores, storage, multipart, progress, settings }: VersionServices) {
+export function createVersionService({ database, versions, restores, storage, multipart, progress, settings }: VersionServices) {
   const cleanup = createUploadCleanup(restores, multipart, progress);
 
   async function access(options: Omit<ReadObjectOptions, "expiresIn">): Promise<ObjectAccess> {
@@ -65,23 +67,6 @@ export function createVersionService({ versions, restores, storage, multipart, p
     const confirmed = await storageCall(() => multipart.listParts(session.objectKey, multipartId));
     if (confirmed === null) throw storageError();
     return verifiedParts(session, confirmed);
-  }
-
-  async function purge(record: VersionDeletion): Promise<void> {
-    if (record.purgedAt !== null) return;
-
-    const keys = new Set([record.objectKey, record.thumbnailKey, record.previewKey]);
-    for (const key of keys) {
-      if (key === null) continue;
-      const object = await multipart.head(key);
-      if (object === null) continue;
-      if (key === record.objectKey && object.uploadId !== record.id) {
-        throw new Error("Version object metadata does not match the deletion record.");
-      }
-      await multipart.deleteUnpublished(key, object.providerVersionId);
-      if (await multipart.head(key)) throw new Error("Version object cleanup is incomplete.");
-    }
-    await versions.recordPurge(record.id);
   }
 
   return {
@@ -191,7 +176,7 @@ export function createVersionService({ versions, restores, storage, multipart, p
     async delete(ownerId: string, fileId: string, versionId: string) {
       const deletion = await versions.delete(ownerId, fileId, versionId);
       try {
-        await purge(deletion);
+        await purgeVersion(database, multipart, deletion);
         return true;
       } catch {
         return false;
@@ -203,7 +188,7 @@ export function createVersionService({ versions, restores, storage, multipart, p
       let purged = 0;
       for (const record of await versions.pending(limit)) {
         try {
-          await purge(record);
+          await purgeVersion(database, multipart, record);
           purged += 1;
         } catch {
           failed.push(record.id);

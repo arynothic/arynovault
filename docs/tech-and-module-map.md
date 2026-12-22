@@ -1,6 +1,6 @@
 # Technology and module map
 
-This map tracks components implemented through Phase 6 and the boundaries established for later work.
+This map tracks components implemented through Phase 7 and the boundaries established for later work.
 
 ## Workspace packages
 
@@ -8,10 +8,11 @@ This map tracks components implemented through Phase 6 and the boundaries establ
 | --- | --- | --- |
 | `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) · [Upload routes](../apps/api/src/upload-routes.ts) · [Version routes](../apps/api/src/version-routes.ts) · [Share routes](../apps/api/src/share-routes.ts) · [Share service](../apps/api/src/share-service.ts) |
 | `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
-| `apps/worker` | Workspace reserved for the BullMQ background process. | [Manifest](../apps/worker/package.json) |
+| `apps/worker` | Bun process that starts BullMQ consumers, publishes dispatches, processes blobs, and reclaims storage. | [Bootstrap](../apps/worker/src/server.ts) · [Config](../apps/worker/src/config.ts) · [File jobs](../apps/worker/src/processing.ts) · [Maintenance jobs](../apps/worker/src/maintenance.ts) |
 | `packages/shared` | Browser-safe Zod schemas, DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Share and quota contracts](../packages/shared/src/sharing.ts) · [Error codes](../packages/shared/src/errors.ts) |
 | `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
-| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) · [Version storage](../packages/storage/src/versions.ts) |
+| `packages/jobs` | Shared BullMQ queues, retry policy, and object cleanup paths used by both the API and worker. | [Queues](../packages/jobs/src/queues.ts) · [Cleanup](../packages/jobs/src/cleanup.ts) |
+| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoints, builds immutable object keys, and opens worker read streams. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) · [Version storage](../packages/storage/src/versions.ts) · [Processing storage](../packages/storage/src/processing.ts) |
 
 ## Service dependencies
 
@@ -19,6 +20,8 @@ This map tracks components implemented through Phase 6 and the boundaries establ
 | --- | --- | --- |
 | PostgreSQL | Durable users, quota counters, and drive hierarchy. | [Compose](../docker-compose.yml) · [Core migration](../packages/db/migrations/0001_core.sql) |
 | Redis and Bun RedisClient | Expiring login sessions, atomic request counters, and readiness. | [Compose](../docker-compose.yml) · [Redis adapter](../apps/api/src/server.ts) · [Session and limiter scripts](../apps/api/src/security-store.ts) |
+| BullMQ and ioredis | Retriable jobs, durable scheduling, queue statistics, and worker Redis connections. | [Queue setup](../packages/jobs/src/queues.ts) · [Schedulers](../apps/worker/src/server.ts) · [Queue stats endpoint](../apps/api/src/app.ts) |
+| Sharp and libvips | Bounded raster metadata and WebP conversion in the worker process. | [File processor](../apps/worker/src/processing.ts) · [Worker dependencies](../apps/worker/package.json) |
 | MinIO | Local private S3-compatible object store. | [Compose](../docker-compose.yml) · [Image build](../docker/minio/Dockerfile) |
 | MinIO init job | Creates the local private bucket and applies the anonymous access policy. | [Init script](../docker/minio/init.sh) |
 | Bun Argon2id | Hashes and verifies account and optional share passwords with a per-process concurrency limit. | [Password service](../apps/api/src/passwords.ts) · [Share service](../apps/api/src/share-service.ts) · [Local seed](../packages/db/src/seed.ts) |
@@ -43,10 +46,24 @@ This map tracks components implemented through Phase 6 and the boundaries establ
 | `cloudvault:rate:auth:login:email:{digest}` | Login attempts per address and normalized email. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
 | `objects/{ownerId}/{versionId}` | Immutable S3 payload key format used by multipart upload and versioning. | [Key builder](../packages/storage/src/index.ts) |
 | `upload_sessions`, `upload_parts` | Durable quota reservations, idempotency and verified part metadata. | [Upload repository](../packages/db/src/uploads/index.ts) · [Migration](../packages/db/migrations/0003_uploads.sql) |
-| `file_versions`, `upload_outbox` | Immutable payload records and the post-upload worker handoff. | [Publish transaction](../packages/db/src/uploads/settle.ts) · [Migration](../packages/db/migrations/0003_uploads.sql) |
+| `file_versions`, `upload_outbox` | Immutable payload records, processing results, and a transactional worker handoff. | [Publish transaction](../packages/db/src/uploads/settle.ts) · [Outbox and processing queries](../packages/db/src/work/index.ts) · [Worker migration](../packages/db/migrations/0006_workers.sql) |
 | `cloudvault:upload:progress:{id}` | Short-lived verified part snapshot for progress polling. | [Redis progress](../apps/api/src/upload-progress.ts) |
 | `cloudvault:rate:upload:init:{digest}` | Initialization attempts per signed-in actor. | [Upload routes](../apps/api/src/upload-routes.ts) · [Atomic limiter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:share:{lookup,create,list,revoke}:{digest}` | Per-actor sharing and account lookup limits. | [Sharing routes](../apps/api/src/share-routes.ts) · [Atomic limiter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:share:redeem:{ip,password}:{digest}` | Redemption attempts per IP and password attempts per IP plus token digest. | [Sharing routes](../apps/api/src/share-routes.ts) · [Atomic limiter](../apps/api/src/security-store.ts) |
-| `version_deletions` | Tombstones for storage cleanup after a historical version is removed. | [Version repository](../packages/db/src/versions/index.ts) · [Version migration](../packages/db/migrations/0004_versions.sql) |
-| `derivatives/{ownerId}/{versionId}/` | Per-version preview and thumbnail object prefix, reserved for processing. | [Version migration](../packages/db/migrations/0004_versions.sql) · [Deletion cleanup](../apps/api/src/version-service.ts) |
+| `version_deletions` | Tombstones for version pruning, permanent item deletion, and retryable physical cleanup. | [Version repository](../packages/db/src/versions/index.ts) · [Trash purge](../packages/db/src/work/maintenance.ts) · [Deletion cleanup](../packages/jobs/src/cleanup.ts) |
+| `derivatives/{ownerId}/{versionId}/thumbnail.webp` | Deterministic, per-version WebP key. | [Key builder](../packages/storage/src/index.ts) · [Derivative writes](../packages/storage/src/processing.ts) · [Deletion cleanup](../packages/jobs/src/cleanup.ts) |
+| `cloudvault:jobs:file-processing:*` | BullMQ-managed processing jobs and queue states. Job IDs are `{job-name}-{versionId}`. | [Queue setup](../packages/jobs/src/queues.ts) · [File processor](../apps/worker/src/processing.ts) |
+| `cloudvault:jobs:maintenance:*` | BullMQ-managed scheduled jobs, queue states, and scheduler entries. | [Queue setup](../packages/jobs/src/queues.ts) · [Schedulers](../apps/worker/src/server.ts) |
+
+## Worker job map
+
+| Job | Role | Code |
+| --- | --- | --- |
+| `metadata-extraction` | Stream an ETag-bound read, verify SHA-256, record basic file metadata, and queue eligible raster images. | [File processor](../apps/worker/src/processing.ts) · [Processing storage](../packages/storage/src/processing.ts) |
+| `thumbnail-generation` | Produce one bounded WebP thumbnail and publish its version-scoped key. | [File processor](../apps/worker/src/processing.ts) · [Processing queries](../packages/db/src/work/index.ts) |
+| `outbox-dispatch` | Claim pending versions with row locks and publish deterministic jobs with replay support. | [Maintenance processor](../apps/worker/src/maintenance.ts) · [Outbox](../packages/db/src/work/index.ts) |
+| `stale-upload-reaper` | Abort expired multipart or restore operations, then release quota reservations. | [Maintenance processor](../apps/worker/src/maintenance.ts) · [Upload cleanup](../packages/jobs/src/cleanup.ts) |
+| `trash-garbage-collector` | Expire Trash, tombstone removed versions, and reap orphaned objects. | [Maintenance processor](../apps/worker/src/maintenance.ts) · [Purge transactions](../packages/db/src/work/maintenance.ts) |
+| `quota-reconciliation` | Recompute exact used and reserved counters under per-owner locks. | [Maintenance processor](../apps/worker/src/maintenance.ts) · [Quota repair](../packages/db/src/work/maintenance.ts) |
+| `version-pruning` | Apply optional age and count retention while protecting latest and pinned versions. | [Maintenance processor](../apps/worker/src/maintenance.ts) · [Retention queries](../packages/db/src/versions/index.ts) |

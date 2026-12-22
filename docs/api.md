@@ -1,6 +1,6 @@
 # HTTP API
 
-The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, uploads, version history, sharing, and storage usage.
+The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, drive metadata, search, activity, uploads, version history, sharing, storage usage, and worker queue counts.
 
 ## Requests and errors
 
@@ -73,6 +73,9 @@ unset cloudvault_demo_login
 | --- | --- | --- | --- |
 | `GET /health` | Public | `200 { "status": "ok" }` when the API process serves requests | A stopped process cannot respond. |
 | `GET /ready` | Public | `200 { "status": "ready" }` after PostgreSQL checks the user table and Redis answers `PING` | `503 DEPENDENCY_UNAVAILABLE` if either dependency fails or times out. |
+| `GET /api/v1/jobs/stats` | Valid session | `200 { queues: { fileProcessing, maintenance } }`. Each queue has numeric `waiting`, `active`, `completed`, `failed`, and `delayed` fields. | `401 UNAUTHENTICATED` or `503 DEPENDENCY_UNAVAILABLE` |
+
+The counts reflect jobs currently retained in Redis. `GET /api/v1/jobs/stats` returns aggregate counts without job payloads or failure messages. See [worker operations](operations.md#worker-operations) for queue history retention and inspection.
 
 ## Drive items and folders
 
@@ -88,9 +91,9 @@ All drive routes require a valid session. The item owner has full access. Viewer
 | `DELETE /api/v1/drive/items/:itemId` | Item UUID | `204`; moves the item to Trash |
 | `POST /api/v1/drive/items/:itemId/restore` | Explicitly trashed item UUID | `200 { item }`; restores the original location |
 | `POST /api/v1/drive/items/:itemId/copy` | Live folder UUID, optional `{ name?, parentId? }` | `201 { item }`; copies a tree of visible folders |
-| `DELETE /api/v1/drive/items/:itemId/permanent` | Explicitly trashed folder UUID | `204`; permanently removes a folder-only tree |
+| `DELETE /api/v1/drive/items/:itemId/permanent` | Explicitly trashed file or folder UUID. Owner only. | `204` after removing metadata and recording object cleanup for the worker |
 
-The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Metadata describes logical files. Multipart completion publishes file records. Copy and permanent purge currently accept folder-only trees. Content-backed copies and purges need version, quota, and object-store handling.
+The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Multipart completion publishes logical files and their version records. Copy currently accepts folder-only trees. Permanent deletion removes every version of the selected file or folder tree, releases its accounted bytes, and records each object for asynchronous cleanup.
 
 The list endpoint defaults to top-level `view=folder` in the signed-in user's drive. Supply `parentId` to list a specific accessible folder's direct children. Other views are `recent` for all accessible live items, `starred` for the signed-in user's live favorites, `shared` for the outermost accessible grant roots owned by others, and `trash` for topmost explicitly trashed items in the signed-in user's own drive. `sort` accepts `name`, `size`, `type`, or `updated`. `order` accepts `asc` or `desc`. Folder listings default to name ascending. Global lists and search default to updated descending. `type` accepts `folder`, `image`, `video`, `document`, `audio`, `archive`, or `other`. `limit` defaults to 30 with a maximum of 100.
 
@@ -105,8 +108,9 @@ Use the returned `nextCursor` with the same view, filters, and sort. Null means 
 | 404 | `NOT_FOUND` | The resource is missing or unavailable to the signed-in user and current view. |
 | 409 | `MOVE_CYCLE` | The proposed destination belongs to the folder or one of its descendants. |
 | 409 | `PARENT_IN_TRASH` | Restore the ancestor before changing the hidden item. |
-| 409 | `ITEM_NOT_TRASHED` | The folder must be in Trash before permanent removal. |
-| 409 | `FOLDER_HAS_FILES` | The folder tree contains files or the requested operation targets a file. |
+| 409 | `ITEM_NOT_TRASHED` | Move the item to Trash before permanent removal. |
+| 409 | `UPLOAD_STATE_CONFLICT` | Purge is blocked by an active upload or restore in the Trash subtree. |
+| 409 | `FOLDER_HAS_FILES` | Folder copy requires a folder-only tree. |
 
 ## Search and activity
 
@@ -115,7 +119,7 @@ Use the returned `nextCursor` with the same view, filters, and sort. Null means 
 | `GET /api/v1/search` | `q` of 1–120 characters, plus optional `sort`, `order`, `type`, `limit`, and `cursor` | `200 { items, nextCursor }` across owned and shared live items the user can access |
 | `GET /api/v1/activity` | Optional `limit` and `cursor` | `200 { items, nextCursor }`, newest first |
 
-Search matches case-insensitive filename substrings. The server treats search wildcard characters literally. Activity records contain `id`, `actorId`, `itemId`, `itemName`, `action`, `details`, and `occurredAt`. Name and identifier snapshots remain available after folder purge. The [database guide](database.md#drive-and-activity-behavior) lists the activity and Trash rules.
+Search matches case-insensitive filename substrings. The server treats search wildcard characters literally. Activity records contain `id`, nullable `actorId`, `itemId`, `itemName`, `action`, `details`, and `occurredAt`. Retention jobs record `actorId: null` and `details.source: "retention"`. Name and identifier snapshots remain available after purge. The [database guide](database.md#drive-and-activity-behavior) lists the activity and Trash rules.
 
 ## Multipart uploads
 
@@ -194,7 +198,7 @@ The endpoints below require a session and an accessible file. Viewers can list, 
 | `DELETE /api/v1/files/:fileId/restores/:restoreId` | No body | `204` after abandoning an unpublished restore and releasing quota |
 | `DELETE /api/v1/files/:fileId/versions/:versionId` | Historical version UUID | `204` when the object purge finishes, or `202 { status: "purge_pending" }` after logical deletion with cleanup pending |
 
-Version history is descending by version number. Pass `nextBefore` back as `before` to obtain the next page. The current and historical byte totals are decimal strings for the full file, independent of the page. Each version includes its number, flags, size, MIME type, ETag, uploader, change note, creation time, checksum claim and measured SHA-256 when available, and processing status. A restored version includes `restoredFromVersionId`.
+Version history is descending by version number. Pass `nextBefore` back as `before` to obtain the next page. The current and historical byte totals are decimal strings for the full file, independent of the page. Each version includes its number, flags, size, MIME type, ETag, uploader, change note, creation time, checksum claim, and measured SHA-256 when available. `processingStatus` is `pending`, `ready`, or `failed`. `processingError` is null, `integrity_mismatch`, or `processing_failed`. `metadata` contains available attributes such as raster dimensions, a PDF format version, a detected container, or WAV channels and sample rate. A restored version includes `restoredFromVersionId`.
 
 A preview of text, Markdown, JSON, XML, or HTML source uses `text/plain`. Large text previews sign the first 256 KiB and return the required `Range` header in `access.headers`. Render text as text in the browser. Images use passive raster types and can include a separate thumbnail URL when a thumbnail exists. PDFs and supported media receive inline URLs. Audio and video can request byte ranges. For unsupported types `kind` is `unsupported` and `access` is null. The download route always uses an attachment with a sanitized filename.
 

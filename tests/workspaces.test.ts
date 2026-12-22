@@ -4,7 +4,7 @@ import { readdir } from "node:fs/promises";
 
 const workspaceGroups = [
   { directory: "apps", members: ["api", "web", "worker"] },
-  { directory: "packages", members: ["db", "shared", "storage"] },
+  { directory: "packages", members: ["db", "jobs", "shared", "storage"] },
 ] as const;
 
 test("the root manifest registers both workspace groups", async () => {

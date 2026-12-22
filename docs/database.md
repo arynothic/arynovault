@@ -1,6 +1,6 @@
 # Database
 
-PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, access grants, links, and activity. Multipart upload sessions and immutable version records track transfers and committed payloads. Version records also hold processing status and derivative metadata.
+PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, access grants, links, and activity. Upload sessions track transfers and immutable version records identify committed payloads. Processing status, verified SHA-256, extracted metadata, and derivative keys also live on the version record.
 
 ```mermaid
 erDiagram
@@ -84,6 +84,11 @@ erDiagram
         bigint size_bytes
         uuid restored_from_version_id "History snapshot"
         version_processing_state processing_status
+        text processing_error
+        text sha256
+        jsonb metadata
+        text thumbnail_key
+        text preview_key
     }
     UPLOAD_SESSIONS {
         uuid id PK
@@ -140,8 +145,8 @@ The drive-item primary key supports identity lookup. The composite unique key su
 - `cloudvault_drive_access` returns the nearest applicable role and the furthest visible grant root. Global lists start from the caller's own items and live shared subtrees. The sharing migration moves existing owner favorites into `drive_stars` and drops the old item column.
 - `trashed_at` stores the explicit soft-delete time. Live views hide descendants of trashed ancestors, and Trash shows topmost explicitly deleted items. Restoring a parent preserves its descendants' own explicit trash state.
 - Logical files can carry MIME type and exact byte size. The generated category drives type filters. Folders have null MIME type and size.
-- Folder copy clones visible folders under fresh UUIDs. Permanent folder deletion requires Trash and verifies the full subtree contains only folders. Owners and folders with referenced children use `ON DELETE RESTRICT` so purge handles dependents explicitly.
-- Activity records folder creation, rename, move, owner stars, trash, restore, folder copies and purges, collaborator grants and changes, and link creation and revocation. Changes and their audit events commit together. Collaborator events carry the signed-in actor ID. Personal favorites remain private.
+- Folder copy clones visible folders under fresh UUIDs. Permanent deletion requires Trash. The purge transaction blocks active transfers, walks the subtree, records pending object deletion, clears current-version pointers, and removes versions and items. Owners and folders with referenced children use `ON DELETE RESTRICT` so purge handles dependents explicitly.
+- Activity records folder creation, rename, move, owner stars, Trash operations, collaborator grants and changes, link creation and revocation, and version changes. Changes and their audit events commit together. Collaborator events carry the signed-in actor ID. Retention events have a null actor and identify the worker policy as their source. Personal favorites remain private.
 
 ## Concurrency
 
@@ -172,7 +177,7 @@ The [upload migration](../packages/db/migrations/0003_uploads.sql) and [version 
 | `version_deletions` | Durable cleanup record keyed by deleted version ID. Retains the raw and derivative keys after metadata deletion and tracks purge time. |
 | `upload_outbox` | A pending post-upload event keyed by version ID. Publication creates it with the matching version, audit event, and quota settlement. |
 
-Active sessions include `initializing`, `active`, `completing`, and `aborting`. These states own the reserved bytes. Finished sessions have `completed` or `aborted` state and own no reservation. Completion charges the version to used bytes. Abort releases the reservation after cleanup. The expiry partial index lets a reaper find pending sessions without scanning finished rows. The worker dispatcher will read `upload_outbox_pending_idx` when background processing is added.
+Active sessions include `initializing`, `active`, `completing`, and `aborting`. These states own the reserved bytes. Finished sessions have `completed` or `aborted` state and own no reservation. Completion charges the version to used bytes. Abort releases the reservation after cleanup. The expiry partial index lets the reaper find pending sessions without scanning finished rows. The worker uses `upload_outbox_pending_idx` and `upload_outbox_dispatched_idx` for new and replayable work.
 
 Session-level advisory locks are keyed by the upload ID. Provider operations pin the connection. Transactions cover local database work. Transactions that touch owner quota and upload state take the owner row lock first.
 
@@ -181,3 +186,11 @@ Session-level advisory locks are keyed by the upload ID. Provider operations pin
 Version deletion rejects the current version and an active restore source. The deletion transaction removes the historical row, subtracts its bytes, and records object cleanup. The unique payload key and the constrained `derivatives/{ownerId}/{versionId}/` prefix let cleanup address the deleted version’s objects independently.
 
 The [sharing migration](../packages/db/migrations/0005_sharing.sql) backfills upload actors from existing owner IDs. New collaborator uploads use the destination drive's owner for accounting and the signed-in editor as the version uploader. `used_bytes` covers all retained version records, including Trash. The quota endpoint reads counters and current, historical, and trashed version aggregates from the same repeatable-read snapshot.
+
+## Worker state and collection
+
+The [worker migration](../packages/db/migrations/0006_workers.sql) adds JSON `metadata`, a bounded `processing_error` code, and indexes for expired Trash and prior dispatch records. `processing_status` starts at `pending`, changes to `ready` after verification and any thumbnail work, and changes to `failed` on integrity mismatch or exhausted processing retries. The immutability trigger still protects the payload fields. Workers claim outbox rows with `FOR UPDATE SKIP LOCKED` and record `dispatched_at` only after the queue accepts the job. Rows stay attached to their versions and cascade on version deletion.
+
+The garbage collector selects topmost expired Trash roots. Permanent deletion and retention share one transaction that rechecks the root and relevant upload sessions under the owner lock. Live reservations cover unpublished objects until the reaper confirms physical cleanup. `version_deletions` covers purged versions and stores raw and derivative keys until the storage provider confirms removal. The worker's per-version advisory lock serializes physical deletion with derivative writes.
+
+Version pruning keeps the current version, the configured number of newest versions, and sources pinned by active restores. The delete transaction rechecks age, rank, visibility, and pins. Quota reconciliation recomputes totals under the owner lock. If actual bytes exceed quota, the worker reports the discrepancy for operator review because updating those counters would violate the quota constraint.

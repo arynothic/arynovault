@@ -55,7 +55,7 @@ export function registerDriveRoutes(
   });
 
   app.delete(`${item}/permanent`, async (request, reply) => {
-    await repository.purgeFolder(await owner(request), id(request));
+    await repository.purge(await owner(request), id(request));
     return reply.code(204).send();
   });
 

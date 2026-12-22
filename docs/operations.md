@@ -87,6 +87,12 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `UPLOAD_MAX_FILE_BYTES` | Enforced upload size ceiling. The template sets 1 GiB. |
 | `UPLOAD_TTL_SECONDS`, `UPLOAD_PRESIGN_SECONDS`, `UPLOAD_MAX_ACTIVE`, `UPLOAD_INIT_LIMIT` | See [multipart upload operations](#multipart-upload-operations). |
 | `VERSION_READ_URL_SECONDS` | Maximum signed read URL lifetime for version and share reads. Defaults to 60 seconds with a 300-second maximum. |
+| `WORKER_CONCURRENCY` | Parallel file-processing jobs per worker process. Defaults to 2. Range 1–8. |
+| `WORKER_BATCH_SIZE` | Candidates per cleanup batch and owners per reconciliation page. Defaults to 40. Range 1–200. |
+| `TRASH_RETENTION_DAYS` | Age in days before a trashed item or subtree is eligible for automatic purge. Defaults to 30. Range 1–3650. |
+| `VERSION_PRUNE_DAYS` | Minimum age in days for historical-version pruning. Defaults to 0, which disables the schedule. Range 0–3650. |
+| `VERSION_KEEP_LATEST` | Number of newest versions retained by pruning, including the current version. Defaults to 5. Range 1–1000. |
+| `VERSION_PRUNE_DRY_RUN` | `true` reports eligible versions without deleting them. Defaults to `true`. Set `VERSION_PRUNE_DAYS` above zero to enable the schedule. |
 | `DEMO_PASSWORD` | Local seed password, required only when running the seed. |
 
 ## Testing and troubleshooting
@@ -97,7 +103,7 @@ bun run check
 bun run test:integration
 ```
 
-The integration command exercises migrations, auth, concurrent folder moves, Redis primitives, signed MinIO requests, interrupted multipart uploads, version restores, inherited permissions, link redemption and revocation, and concurrent reservations against one drive. Start and initialize Compose first. The suite creates isolated database schemas and object keys and cleans them up when it finishes.
+The integration command exercises migrations, auth, concurrent folder moves, signed MinIO requests, interrupted uploads, version restores, sharing, and competing quota reservations. It also checks worker retries and schedules in Redis, checksum verification, thumbnail generation, pruning, and garbage collection. Start and initialize Compose first. The suite creates isolated database schemas, object keys, and Redis test queues and cleans them up when it finishes.
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.
@@ -113,7 +119,7 @@ The storage identity needs bucket-level multipart listing and object-level creat
 
 Presigned parts bind `Content-Length`. Clients send a Blob of the returned size and let the browser generate the header. The CORS configuration exposes `ETag`. A browser receives a direct part URL, while the API uses its internal origin for enumeration, completion, and cancellation. Store the SDK connection to PostgreSQL directly or use session pooling. Session advisory locks require a pinned PostgreSQL backend.
 
-A repeated init with the same UUID can adopt a multipart upload created before a connection failure. If a completion times out, retry the same session ID. An object that already exists is verified by metadata and size before publishing its version. If cleanup fails, the reservation is retained while the session is aborting. Retrying DELETE completes the cleanup. Use the provider’s incomplete-multipart lifecycle rule as a storage-side safeguard for abandoned provider sessions. Run `bun run uploads:reap` to retry cleanup for a batch of up to 20 expired uploads. Phase 7 will schedule the same reaper routine and dispatch the durable upload outbox. [AWS incomplete upload lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)
+A repeated init with the same UUID can adopt a multipart upload created before a connection failure. If a completion times out, retry the same session ID. An object that already exists is verified by metadata and size before publishing its version. If cleanup fails, the reservation is retained while the session is aborting. Retrying DELETE completes the cleanup. Use the provider’s incomplete-multipart lifecycle rule as a storage-side safeguard. Run `bun run uploads:reap` for a manual batch of up to 20 expired uploads. The worker schedules the same reaper routine for uploads and restores. [AWS incomplete upload lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)
 
 ## Version operations
 
@@ -126,3 +132,28 @@ Run `bun run versions:maintain` to retry pending historical object cleanup and e
 Run `bun run db:migrate` before deploying the Phase 6 API. The migration backfills upload actors and moves owner favorites into a per-user table. Stop older API processes before applying it because they read the former `starred_at` column. The bucket stays private for both public and private links. Public links redeem through the API, which signs only the scoped read for the requested object or derivative.
 
 The Redis limiter uses a 60-second window. The caps are 30 exact-email lookups, 20 link creations, 60 share listings, and 60 link revocations per actor. Redemption allows 60 requests per connection IP and 8 password attempts per IP and token. Set `API_TRUSTED_PROXIES` to your ingress addresses when forwarding client IPs. A revoked link is unavailable on its next redemption. Previously issued storage URLs expire within `VERSION_READ_URL_SECONDS` and any earlier share deadline. [AWS presigned URL lifetime](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+
+## Worker operations
+
+After applying migrations and initializing the bucket, run the worker alongside `bun run dev:api` using the same `.env`.
+
+```sh
+bun run dev:worker
+bun run build:worker
+```
+
+For a built deployment run `bun apps/worker/dist/server.js` with workspace dependencies installed. Worker replicas use the same queues, prefix, storage, retention policy, and Redis settings. Each replica handles `WORKER_CONCURRENCY` file jobs and up to two maintenance jobs concurrently. BullMQ upserts one scheduler per name across replicas. Redis uses `noeviction` and append-only persistence in Compose. To scale, add replicas with matching settings and account for PostgreSQL connections, S3 read throughput, and native image memory per process. [BullMQ job schedulers](https://docs.bullmq.io/guide/job-schedulers/)
+
+| Queue job | Schedule or trigger | Effect |
+| --- | --- | --- |
+| `outbox-dispatch` | Every 3 seconds | Publish pending version work and replay stranded dispatches. |
+| `metadata-extraction` | Published version | Stream an ETag-bound read, verify byte count and SHA-256, and extract bounded metadata. |
+| `thumbnail-generation` | Verified JPEG, PNG, WebP, or GIF up to 12 MiB | Decode one frame under a 16-megapixel limit and store an oriented WebP up to 512×512. |
+| `stale-upload-reaper` | Every minute | Abort expired uploads and restores and release their reservations. |
+| `trash-garbage-collector` | Every 5 minutes | Purge eligible Trash subtrees and process pending unreferenced object records. |
+| `quota-reconciliation` | Hourly | Repair exact counters from retained versions and active reservations. Report over-quota totals for investigation. |
+| `version-pruning` | Hourly when enabled | Report or prune eligible historical versions while preserving recent versions and restore pins. |
+
+Jobs retry up to five attempts with exponential backoff starting at two seconds. BullMQ retains up to 5,000 completed jobs per queue for one day and 5,000 failed jobs per queue for seven days. An authenticated `GET /api/v1/jobs/stats` reports aggregates. Inspect worker JSON logs for the job name, ID, version ID, attempt, and outcome. Inspect retained failed jobs via BullMQ or the Redis sorted set at `cloudvault:jobs:<queue>:failed`. Some schedules can run later than specified under worker load. [BullMQ scheduling behavior](https://docs.bullmq.io/guide/job-schedulers/)
+
+The worker's storage identity needs payload reads, multipart inspection and abort, and derivative writes. Cleanup requires HEAD and DELETE on both payload and derivative key prefixes. For versioned buckets, allow deletion by the returned provider version ID. Thumbnail bytes use a bounded input and pixel cap, and generic processing only retains a small prefix while hashing. PDF and media metadata cover recognizable headers. The worker generates image thumbnails and serves supported audio or video through the original range-readable versions. [Sharp input options](https://sharp.pixelplumbing.com/api-constructor/) · [S3 object deletion behavior](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)

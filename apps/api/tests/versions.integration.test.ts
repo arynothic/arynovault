@@ -34,7 +34,7 @@ export async function verifyVersionLifecycle(database: Database, fixture: Versio
   const settings = { maxFileBytes: 2_000_000, ttlSeconds: 600, presignSeconds: 60, maxActive: 12, readUrlSeconds: 60 };
   const uploader = createUploadService(uploads, fixture.storage, fixture.progress, settings);
   const service = (storage = fixture.versions, multipart = fixture.storage) => createVersionService({
-    versions: repository, restores, storage, multipart, progress: fixture.progress, settings,
+    database, versions: repository, restores, storage, multipart, progress: fixture.progress, settings,
   });
   const firstBytes = new Uint8Array(textPreviewMaxBytes + 16).fill(65);
   const secondBytes = new TextEncoder().encode("A different version.");

@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@cloudvault/db": "workspace:*",
+    "@cloudvault/jobs": "workspace:*",
     "@cloudvault/shared": "workspace:*",
     "@cloudvault/storage": "workspace:*",
     "@fastify/cors": "11.4.3",

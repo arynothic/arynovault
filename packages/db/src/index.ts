@@ -10,3 +10,6 @@ export { createVersionRepository, presentVersion, VersionError, type VersionDele
 export { createSharingRepository, type SharingRepository } from "./sharing";
 export { createQuotaRepository, type QuotaRepository } from "./quota";
 export { allowsDriveRole, requireDriveAccess, type DriveAccess } from "./drive/access";
+export { completeMetadata, completeThumbnail, dispatchOutbox, failProcessing, processingVersion, withVersionLease,
+  type ExtractedMetadata, type ProcessingVersion } from "./work";
+export { createMaintenanceRepository } from "./work/maintenance";

@@ -1,4 +1,5 @@
 import { createDatabase, createDriveRepository, createQuotaRepository, createSharingRepository, createUploadRepository, createUserRepository, createVersionRepository } from "@cloudvault/db";
+import { createQueues } from "@cloudvault/jobs";
 import { createMultipartStorage, createStorageClients, createVersionStorage, readStorageConfig } from "@cloudvault/storage";
 import { RedisClient } from "bun";
 import { createApi } from "./app";
@@ -34,7 +35,7 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
   const uploads = createUploadService(createUploadRepository(database), multipart, progress, config.uploads);
   const versionStorage = createVersionStorage(storage);
   const versions = createVersionService({
-    versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"),
+    database, versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"),
     storage: versionStorage, multipart, progress, settings: { ...config.uploads, ...config.versions },
   });
   const closeDependencies = async () => {
@@ -62,6 +63,7 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
   }
 
   const passwords = await createPasswordService(config.auth.maxPasswordOperations);
+  let queues: ReturnType<typeof createQueues> | undefined;
   const app = createApi(config, {
     users: createUserRepository(database),
     drive: createDriveRepository(database),
@@ -69,6 +71,16 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
     versions,
     shares: createShareService(createSharingRepository(database), versionStorage, passwords, config.versions.readUrlSeconds),
     quota: createQuotaRepository(database),
+    async queueStats() {
+      const current = queues ??= createQueues(config.redisUrl, () => app.log.warn("queue statistics unavailable"));
+      try {
+        return await current.stats();
+      } catch (error) {
+        if (queues === current) queues = undefined;
+        void current.close();
+        throw error;
+      }
+    },
     authStore: createRedisAuthStore(redisCommands, config.auth.sessionTtlSeconds),
     passwords,
     checkPostgres: async () => database`SELECT 1 FROM users LIMIT 0`,
@@ -78,6 +90,7 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
   });
 
   app.addHook("onClose", closeDependencies);
+  app.addHook("onClose", async () => queues?.close());
 
   try {
     await app.listen({ host: config.host, port: config.port });

@@ -10,7 +10,7 @@ import { createRedisAuthStore, sessionKey, type AuthStore } from "../src/securit
 const origin = "http://localhost:3000";
 const input = { email: "Demo@example.test", displayName: " Demo Member ", password: "local-fixture-passphrase" };
 
-async function fixture(settings: Record<string, string> = {}, redisReady = true) {
+async function fixture(settings: Record<string, string> = {}, redisReady = true, queueStats?: Parameters<typeof createApi>[1]["queueStats"]) {
   const config = readApiConfig({
     DATABASE_URL: "postgres://localhost/cloudvault",
     API_LOG_LEVEL: "silent",
@@ -54,6 +54,7 @@ async function fixture(settings: Record<string, string> = {}, redisReady = true)
   const api = createApi(config, {
     users,
     authStore,
+    ...(queueStats ? { queueStats } : {}),
     passwords: await createPasswordService(config.auth.maxPasswordOperations),
     checkPostgres: async () => true,
     checkRedis: async () => {
@@ -62,6 +63,35 @@ async function fixture(settings: Record<string, string> = {}, redisReady = true)
   });
   return { api, stored };
 }
+
+test("queue statistics require a session and normalize broker failures", async () => {
+  const counts = { waiting: 1, active: 0, completed: 2, failed: 1, delayed: 0 };
+  let calls = 0;
+  const { api } = await fixture({}, true, async () => {
+    if (++calls > 1) throw new Error("Fixture broker failed.");
+    return { fileProcessing: counts, maintenance: counts };
+  });
+  try {
+    const path = "/api/v1/jobs/stats";
+    expect((await api.inject({ url: path })).statusCode).toBe(401);
+    expect(calls).toBe(0);
+    const headers = { origin };
+    await api.inject({ method: "POST", url: "/api/v1/auth/register", headers, payload: input });
+    const login = await api.inject({
+      method: "POST", url: "/api/v1/auth/login", headers, payload: { email: input.email, password: input.password },
+    });
+    const cookie = parseSetCookie(login.headers["set-cookie"] as string);
+    const request = { url: path, headers: { cookie: `${cookie.name}=${cookie.value}` } };
+    const stats = await api.inject(request);
+    expect(stats.statusCode).toBe(200);
+    expect(stats.json()).toEqual({ queues: { fileProcessing: counts, maintenance: counts } });
+    const denied = await api.inject(request);
+    expect(denied.statusCode).toBe(503);
+    expect(denied.json<ErrorResponse>().error.code).toBe("DEPENDENCY_UNAVAILABLE");
+  } finally {
+    await api.close();
+  }
+});
 
 test("registration, login rotation, current user and logout compose safely", async () => {
   const productionOrigin = "https://cloudvault.example.test";

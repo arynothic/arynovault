@@ -21,6 +21,8 @@
     "test:integration": "CLOUDVAULT_INTEGRATION=1 bun test integration.test.ts",
     "dev:api": "bun --watch apps/api/src/server.ts",
     "build:api": "bun build --target=bun --packages=external --outdir=apps/api/dist apps/api/src/server.ts",
+    "dev:worker": "bun --watch apps/worker/src/server.ts",
+    "build:worker": "bun build --target=bun --packages=external --outdir=apps/worker/dist apps/worker/src/server.ts",
     "uploads:reap": "bun apps/api/src/server.ts --reap-expired",
     "versions:maintain": "bun apps/api/src/server.ts --maintain-versions"
   },

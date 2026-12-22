@@ -82,5 +82,11 @@ export function versionObjectKey(ownerId: string, versionId: string): string {
   return `objects/${ownerId.toLowerCase()}/${versionId.toLowerCase()}`;
 }
 
+/** The deterministic thumbnail key is also available to the garbage collector before publication. */
+export function thumbnailObjectKey(ownerId: string, versionId: string): string {
+  return `${versionObjectKey(ownerId, versionId).replace(/^objects\//, "derivatives/")}/thumbnail.webp`;
+}
+
 export { createMultipartStorage, type MultipartStorage, type StorageObject, type StoragePart } from "./multipart";
 export { createVersionStorage, type CopyVersionSource, type ReadObjectOptions, type VersionStorage } from "./versions";
+export { createProcessingStorage, type ProcessingStorage } from "./processing";

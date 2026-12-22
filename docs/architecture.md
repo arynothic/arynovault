@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system and the pieces built through Phase 6. The API implements identity, drive metadata, resumable uploads, immutable versions, collaborator access, share links, and storage usage.
+This document describes the target system and the pieces built through Phase 7. The API implements identity, drive metadata, resumable uploads, immutable versions, collaborator access, share links, and storage usage. A separate worker processes versions and maintains storage through BullMQ.
 
 ```mermaid
 flowchart TD
@@ -33,6 +33,7 @@ flowchart TD
 | `packages/shared` | Provide browser-safe Zod schemas, DTOs, and error contracts. |
 | `packages/db` | Own SQL migrations, parameterized queries, and transaction helpers. |
 | `packages/storage` | Own S3 client construction, object-key rules, streaming, and presigning. |
+| `packages/jobs` | Own queue connections, retry and scheduling defaults, and storage cleanup shared by the API and worker. |
 
 ## Local infrastructure
 
@@ -105,7 +106,7 @@ sequenceDiagram
     participant PG as PostgreSQL
     participant Redis
     participant S3 as S3 or MinIO
-    participant Worker as Phase 7 worker
+    participant Worker as BullMQ worker
 
     Browser->>API: Init with request UUID and expected size
     API->>Redis: Check initialization rate
@@ -148,7 +149,7 @@ PostgreSQL stores the upload state and reservation before a control-plane call. 
 
 The billed owner and the initiating actor can differ. The owner's quota lock serializes uploads from both the owner and collaborators. A unique actor and request UUID pair prevents a replay from claiming a second reservation in another drive. The quota read uses a single database snapshot for counters and version aggregates.
 
-Redis progress can expire or disappear. The default resume request queries the provider, verifies part lengths, and writes the resulting snapshot to PostgreSQL and Redis. The display polling option reads the cached or durable snapshot. An ETag identifies a storage part. The worker will compare a streamed SHA-256 digest with the optional expected digest.
+Redis progress can expire or disappear. The default resume request queries the provider, verifies part lengths, and writes the resulting snapshot to PostgreSQL and Redis. The display polling option reads the cached or durable snapshot. An ETag identifies a storage part. The worker streams the finished object to compare its SHA-256 digest with the optional expected digest.
 
 ## File versions and non-destructive restore
 
@@ -179,6 +180,43 @@ A restore reuses the upload reservation and control state machine. It pins its s
 
 Database version deletion removes an old version from the history and frees its accounted bytes. The transaction also retains a tombstone with its unique object and derivative keys for retryable physical cleanup. The current version pointer and sources pinned by active restores are protected. Read URLs are signed only after owner and version checks. Large text previews bind a fixed byte range in the signature. [Version API](api.md#file-versions-and-reads)
 
+## Background processing and garbage collection
+
+```mermaid
+sequenceDiagram
+    participant API
+    participant PG as PostgreSQL
+    participant Queue as BullMQ and Redis
+    participant Worker
+    participant S3 as S3 or MinIO
+    API->>PG: Commit version and outbox row with quota settlement
+    Queue-->>Worker: Scheduled outbox dispatch
+    Worker->>PG: Claim small batch with SKIP LOCKED
+    Worker->>Queue: Enqueue metadata by deterministic version job ID
+    Worker->>PG: Record dispatch after Redis acknowledges
+    Queue-->>Worker: Run metadata extraction
+    Worker->>S3: Stream immutable object by ETag
+    Worker->>PG: Store digest and inspected metadata
+    opt Eligible raster image
+        Worker->>Queue: Enqueue thumbnail by version job ID
+        Queue-->>Worker: Run thumbnail generation
+        Worker->>S3: Read bounded raster and publish immutable WebP
+        Worker->>PG: Store derivative key and mark ready
+    end
+    Queue-->>Worker: Run stale-upload reaper
+    Worker->>PG: Find expired sessions and acquire upload lock
+    Worker->>S3: Abort multipart and remove unpublished bytes
+    Worker->>PG: Release reservation after confirming cleanup
+    Queue-->>Worker: Run Trash and orphan collection
+    Worker->>PG: Recheck retention and pins, tombstone versions, and release quota
+    Worker->>S3: Delete unreferenced raw and derivative objects
+    Worker->>PG: Acknowledge physical deletion
+```
+
+Processing and physical deletion use the same per-version advisory lock. The deletion transaction enumerates every retained version and releases logical quota before the worker contacts storage. Cleanup also checks the deterministic thumbnail key, which covers a crash between object upload and the metadata update. Every unpublished raw object has a reservation. Every removed published version has a deletion record. The worker can recover both without scanning unrelated bucket keys.
+
+Workers check old outbox rows again when a version has stayed pending for 15 minutes. Existing job IDs coalesce duplicates, and a finished job can be reopened when PostgreSQL still requires work. Terminal failures remain visible in BullMQ and in the version record. Quota reconciliation derives counters from retained versions and active reservations under the same owner lock used by writes. [Worker setup and schedules](operations.md#worker-operations) · [ADR 006](adr/006-bullmq-worker-topology.md)
+
 ## Failure and recovery targets
 
 | Event | Recovery |
@@ -191,7 +229,9 @@ Database version deletion removes an old version from the history and frees its 
 | Historical version object cleanup fails | The version remains outside history, and the durable deletion record keeps its object keys available for retry. |
 | A collaborator loses editor access mid-upload | Publication rechecks current authorization. The billed owner can abort the reservation, and expiry cleanup can reclaim abandoned state. |
 | A link is revoked while a client holds a signed URL | New redemptions fail. The URL expires according to the expiry signed by S3. |
-| Worker process stops mid-job | Retry with bounded concurrency and backoff. Use idempotent job outputs and record durable processing state. |
-| Queue publish interrupted after database commit | Re-dispatch the committed outbox event. Consumers handle duplicate delivery. |
+| Worker process stops mid-job | BullMQ recovers stalled jobs. A retry can reuse an already-written thumbnail and verified metadata. |
+| Queue publish interrupted after database commit | Retry the pending outbox entry with the same job ID. A pending version also makes an older dispatch eligible for replay. |
+| Streamed checksum differs from the upload claim | Store the measured SHA-256, mark the version failed, and retain a failed job for investigation. |
+| Object delete fails after Trash collection | The deletion record retains the keys. The next attempt confirms their absence before marking the record purged. |
 
-The [architecture decisions](../README.md#documentation) define the trade-offs. The garbage collection sequence will accompany the worker implementation in Phase 7.
+The [architecture decisions](../README.md#documentation) define the trade-offs.

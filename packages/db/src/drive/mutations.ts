@@ -11,7 +11,7 @@ type ItemRef = Pick<DriveRow, "id" | "name">;
 export async function appendDriveActivity(
   sql: DriveSql,
   ownerId: string,
-  actorId: string,
+  actorId: string | null,
   item: ItemRef,
   action: ActivityEvent["action"],
   details: ActivityEvent["details"] = {},
@@ -69,7 +69,7 @@ async function assertAncestorsVisible(sql: Tx, ownerId: string, id: string) {
   }
 }
 
-function subtree(sql: Tx, ownerId: string, id: string, live: boolean) {
+function subtree(sql: Tx, ownerId: string, id: string) {
   return sql`
     WITH RECURSIVE subtree AS (
       SELECT d.id, d.kind FROM drive_items d WHERE d.owner_id = ${ownerId} AND d.id = ${id}
@@ -77,15 +77,15 @@ function subtree(sql: Tx, ownerId: string, id: string, live: boolean) {
       SELECT child.id, child.kind
       FROM subtree parent
       JOIN drive_items child ON child.owner_id = ${ownerId} AND child.parent_id = parent.id
-      ${live ? sql`WHERE child.trashed_at IS NULL` : sql``}
+      WHERE child.trashed_at IS NULL
     )
   `;
 }
 
-async function requireFolderTree(sql: Tx, ownerId: string, item: DriveRow, live: boolean) {
+async function requireFolderTree(sql: Tx, ownerId: string, item: DriveRow) {
   if (item.kind !== "folder") throw new DriveError("FOLDER_HAS_FILES", "This operation requires a folder-only tree.");
   const [row] = await sql<{ hasFiles: boolean }[]>`
-    ${subtree(sql, ownerId, item.id, live)}
+    ${subtree(sql, ownerId, item.id)}
     SELECT EXISTS (SELECT 1 FROM subtree WHERE kind = 'file') AS "hasFiles"
   `;
   if (row?.hasFiles) throw new DriveError("FOLDER_HAS_FILES", "This operation requires a folder-only tree.");
@@ -176,7 +176,7 @@ export function createDriveMutations(database: Database) {
       return withDriveLock(database, actorId, id, "editor", true, async (sql, { ownerId }) => {
         const source = await requireItem(sql, ownerId, id);
         await requireDestination(sql, actorId, ownerId, parentId);
-        await requireFolderTree(sql, ownerId, source, true);
+        await requireFolderTree(sql, ownerId, source);
 
         const copyId = crypto.randomUUID();
         const [result] = await sql<{ count: number }[]>`
@@ -198,23 +198,6 @@ export function createDriveMutations(database: Database) {
         const copy = await requireItem(sql, ownerId, copyId);
         await appendDriveActivity(sql, ownerId, actorId, copy, "folder_copied", { sourceId: id, count: result?.count ?? 1 });
         return presentDriveItem(copy, (await requireDriveAccess(sql, actorId, copy.id)).role);
-      });
-    },
-    purgeFolder(actorId: string, id: string) {
-      return withDriveLock(database, actorId, id, "owner", false, async (sql, { ownerId }) => {
-        const folder = await requireItem(sql, ownerId, id, false);
-        if (folder.trashedAt === null) throw new DriveError("ITEM_NOT_TRASHED", "Move the folder to Trash first.");
-        await assertAncestorsVisible(sql, ownerId, id);
-        await requireFolderTree(sql, ownerId, folder, false);
-
-        const [result] = await sql<{ count: number }[]>`
-          ${subtree(sql, ownerId, id, false)}, removed AS (
-            DELETE FROM drive_items d USING subtree s WHERE d.owner_id = ${ownerId} AND d.id = s.id
-            RETURNING d.id
-          )
-          SELECT count(*)::integer AS count FROM removed
-        `;
-        await appendDriveActivity(sql, ownerId, actorId, folder, "folder_purged", { count: result?.count ?? 1 });
       });
     },
   };

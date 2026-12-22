@@ -1,0 +1,12 @@
+{
+  "name": "@cloudvault/jobs",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@cloudvault/db": "workspace:*",
+    "@cloudvault/storage": "workspace:*",
+    "bullmq": "6.9.0",
+    "ioredis": "6.2.0"
+  }
+}

@@ -28,6 +28,8 @@ export interface FileVersion {
   changeNote: string | null;
   restoredFromVersionId: string | null;
   processingStatus: VersionProcessingState;
+  processingError: "integrity_mismatch" | "processing_failed" | null;
+  metadata: Record<string, string | number | boolean>;
   createdAt: string;
 }
 

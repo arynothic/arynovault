@@ -1,4 +1,5 @@
 import type { DriveRepository, QuotaRepository } from "@cloudvault/db";
+import type { createQueues } from "@cloudvault/jobs";
 import cors from "@fastify/cors";
 import Fastify, { LogController } from "fastify";
 import { createSessionGuard, registerAuthRoutes, type AuthDependencies } from "./auth";
@@ -19,6 +20,7 @@ interface ApiDependencies extends AuthDependencies {
   versions?: VersionService;
   shares?: ShareService;
   quota?: QuotaRepository;
+  queueStats?: ReturnType<typeof createQueues>["stats"];
   checkPostgres(): Promise<unknown>;
   checkRedis(): Promise<unknown>;
 }
@@ -102,5 +104,14 @@ export function createApi(config: ApiConfig, dependencies: ApiDependencies) {
   }
   const quota = dependencies.quota;
   if (quota) app.get("/api/v1/quota", async (request) => quota.get((await session.requireUser(request)).id));
+  const queueStats = dependencies.queueStats;
+  if (queueStats) app.get("/api/v1/jobs/stats", async (request) => {
+    await session.requireUser(request);
+    try {
+      return { queues: await withDependencyDeadline(queueStats()) };
+    } catch {
+      throw dependencyUnavailable();
+    }
+  });
   return app;
 }
