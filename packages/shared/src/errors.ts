@@ -11,6 +11,11 @@ export const errorCodes = [
   "DEPENDENCY_UNAVAILABLE",
   "SERVICE_BUSY",
   "NOT_FOUND",
+  "INVALID_CURSOR",
+  "MOVE_CYCLE",
+  "PARENT_IN_TRASH",
+  "ITEM_NOT_TRASHED",
+  "FOLDER_HAS_FILES",
   "INTERNAL_ERROR",
 ] as const;
 

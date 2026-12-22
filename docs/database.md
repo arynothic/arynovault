@@ -1,11 +1,12 @@
 # Database
 
-PostgreSQL stores CloudVault’s durable metadata. The Phase 1 schema establishes users, exact quota counters, and the drive hierarchy. Later migrations extend it with authorization, upload, version, and processing records.
+PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, and activity. Later migrations extend it with authorization, upload, version, and processing records.
 
 ```mermaid
 erDiagram
     USERS ||--o{ DRIVE_ITEMS : owns
     DRIVE_ITEMS o|--o{ DRIVE_ITEMS : contains
+    USERS ||--o{ DRIVE_ACTIVITY : owns
     USERS {
         uuid id PK
         text email UK
@@ -26,6 +27,20 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
         timestamptz trashed_at
+        text mime_type
+        bigint size_bytes
+        text category "Generated file category"
+        timestamptz starred_at
+    }
+    DRIVE_ACTIVITY {
+        uuid id PK
+        uuid owner_id FK
+        uuid actor_id FK
+        uuid item_id "Item identity snapshot"
+        text item_name
+        text action
+        jsonb details
+        timestamptz occurred_at
     }
     SCHEMA_MIGRATIONS {
         text filename PK
@@ -39,16 +54,23 @@ erDiagram
 | Table | Purpose and invariants |
 | --- | --- |
 | `users` | Random UUID identity, normalized unique email, display name, and password hash. PostgreSQL rejects negative counters and rejects used plus reserved bytes above the quota. The typed client reads byte counters as JavaScript `bigint` to preserve precision. |
-| `drive_items` | One record for each logical folder or file, with a nullable parent for root items. The parent foreign key uses `(owner_id, parent_id, parent_kind)` and a generated `folder` discriminator. This requires the parent to be a folder in the same drive. A check rejects direct self-parenting. Phase 3 adds the transaction that rejects longer cycles. |
+| `drive_items` | One record for each logical folder or file, with a nullable parent for root items. The parent foreign key uses `(owner_id, parent_id, parent_kind)` and a generated `folder` discriminator. This requires the parent to be a folder in the same drive. A check rejects direct self-parenting. The drive mutation transaction rejects longer cycles under the owner row lock. |
+| `drive_activity` | Append-only application history for owner-scoped folder and file actions. It retains a target ID and name even after the drive item is purged. |
 | `schema_migrations` | Tracks the filename, SHA-256 checksum of the exact file bytes, and application time. The runner creates the ledger on the first migration. |
 
-The drive-item primary key supports identity lookup. The composite unique key supports the parent foreign key, and `drive_items_owner_parent_idx` supports parent references and equality queries. The partial `drive_items_live_children_idx` supports a folder’s non-trashed child lookup. Later queries add sort-specific and search indexes.
+The drive-item primary key supports identity lookup. The composite unique key supports the parent foreign key. `drive_items_owner_parent_idx` supports parent references. The partial child indexes cover live folder listings by name, size, type, and update time. Global recent, starred, and Trash queries have owner-scoped time indexes. A partial GIN trigram index on `lower(name)` supports live filename search. `drive_activity_owner_recent_idx` supports paging through an owner's activity. [PostgreSQL trigram indexing](https://www.postgresql.org/docs/17/pgtrgm.html)
 
-`trashed_at` stores the explicit soft-delete time. The service layer will hide items under trashed ancestors while retaining the child’s own timestamp. Owners and folders with referenced children use `ON DELETE RESTRICT` so purge must explicitly handle dependent records.
+## Drive and activity behavior
+
+- `cloudvault_drive_lineage` walks parent links within one owner and returns depth for breadcrumbs and visibility checks. Folder listings validate the parent and read children within a repeatable-read snapshot.
+- `trashed_at` stores the explicit soft-delete time. Live views hide descendants of trashed ancestors, and Trash shows topmost explicitly deleted items. Restoring a parent preserves its descendants' own explicit trash state.
+- Logical files can carry MIME type and exact byte size. The generated category drives type filters. Folders have null MIME type and size.
+- Folder copy clones visible folders under fresh UUIDs. Permanent folder deletion requires Trash and verifies the full subtree contains only folders. Owners and folders with referenced children use `ON DELETE RESTRICT` so purge handles dependents explicitly.
+- Activity records folder creation, rename, move, star, unstar, trash, restore, folder copy, and folder purge. The corresponding mutations and their events commit together.
 
 ## Concurrency
 
-The schema enforces the counter bounds as a final consistency check. In Phase 4, reservations and settlement will lock the billed user row with `SELECT ... FOR UPDATE` and change quota counters in the same transaction as their related state updates. [ADR 003](adr/003-quota-reservation-and-locking.md)
+Drive mutations lock the owner row with `SELECT ... FOR UPDATE` before traversing or changing the tree. Phase 4 will use the same ordering for quota and file metadata changes. The schema enforces counter bounds as a final consistency check. [ADR 003](adr/003-quota-reservation-and-locking.md)
 
 ## Migrate and seed
 
@@ -59,6 +81,6 @@ bun run db:migrate
 bun run db:seed
 ```
 
-The runner reads numbered files in [packages/db/migrations](../packages/db/migrations/0001_core.sql). A transaction-scoped advisory lock serializes concurrent runs. The ledger must match a prefix of the current files and their checksums. The runner applies pending SQL and records it in one transaction. Add a new numbered migration to modify a deployed schema. Reserve non-transactional SQL operations for a separately designed migration mechanism.
+The runner reads numbered SQL files, including the [core schema](../packages/db/migrations/0001_core.sql) and [drive and activity migration](../packages/db/migrations/0002_drive.sql). The drive migration installs `pg_trgm` in `public`. The migration role needs permission to install it if absent. A transaction-scoped advisory lock serializes concurrent runs. The ledger must match a prefix of the current files and their checksums. The runner applies pending SQL and records it in one transaction. Add a new numbered migration to modify a deployed schema. Reserve non-transactional SQL operations for a separately designed migration mechanism.
 
 The local seed requires `DEMO_PASSWORD` and a loopback database URL. It creates the demo user and inserts `Projects` with a nested `Archive` folder. The seed uses fixed UUIDs and preserves existing seed rows and their hashes on rerun. The API login accepts the seeded account. The typed user repository relies on the email uniqueness constraint to resolve concurrent registrations at insert time. It initializes empty quota counters and needs no S3 objects.

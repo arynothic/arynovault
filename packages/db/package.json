@@ -4,6 +4,7 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@cloudvault/shared": "workspace:*",
     "postgres": "3.4.9"
   }
 }

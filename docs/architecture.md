@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system. Phase 2 implements the HTTP API, authentication, and readiness on top of the PostgreSQL, Redis, and S3 infrastructure. Each domain phase adds its implemented contracts and verification results here.
+This document describes the target system. Phase 3 implements authenticated drive metadata, folder hierarchy, search, Trash, and activity on top of the HTTP API and storage infrastructure. Each domain phase adds its implemented contracts and verification results here.
 
 ```mermaid
 flowchart TD
@@ -61,6 +61,12 @@ sequenceDiagram
 ```
 
 The storage API applies a central permission evaluator to resource operations. For a registered collaborator, the closest applicable grant wins, including a direct grant on the item. The owner retains full access. Viewers read metadata and allowed content. Editors can modify authorized content and owners manage ACLs, shares, and permanent deletion. Link credentials grant only their explicit view or download scope and do not grant membership. Every link redemption checks expiration and revocation before issuing any short-lived read URL.
+
+## Drive hierarchy
+
+The API authenticates requests through the Redis session and scopes drive operations by the PostgreSQL user ID. PostgreSQL stores file and folder metadata in one adjacency list. Breadcrumb and visibility queries follow owner-scoped parent links. The drive locks the owner row before validating destination ancestry. Two concurrent requests moving separate folders therefore evaluate the cycle check in transaction order.
+
+Drive queries page by a requested sort value plus UUID. Folder reads use parent-local indexes, and filename search uses a trigram index. Live views exclude rows in Trash and rows beneath trashed ancestors. Mutations insert activity in the same transaction as the change, so the activity feed reflects committed state. [Hierarchy decision](adr/004-folder-hierarchy-model.md) · [Drive API](api.md#drive-items-and-folders)
 
 ## Failure and recovery targets
 

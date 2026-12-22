@@ -2,27 +2,16 @@ import type { User, UserRepository } from "@cloudvault/db";
 import { loginSchema, registerSchema, type SessionResponse, type SessionUser } from "@cloudvault/shared";
 import { parseCookie, stringifySetCookie } from "cookie";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { z } from "zod";
 import type { ApiConfig } from "./config";
 import { ApiError } from "./errors";
 import type { PasswordService } from "./passwords";
 import { newSessionToken, validSessionToken, type AuthStore } from "./security-store";
+import { parseInput } from "./validation";
 
 export interface AuthDependencies {
   users: UserRepository;
   authStore: AuthStore;
   passwords: PasswordService;
-}
-
-function payload<T>(schema: z.ZodType<T>, body: unknown): T {
-  const decoded = schema.safeParse(body);
-  if (!decoded.success) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Check the request fields.", decoded.error.issues.map((issue) => ({
-      path: issue.path.map(String).join("."),
-      message: issue.message,
-    })));
-  }
-  return decoded.data;
 }
 
 function presentUser(user: User): SessionUser {
@@ -93,7 +82,7 @@ export function registerAuthRoutes(app: FastifyInstance, config: ApiConfig, depe
   }
 
   app.post("/api/v1/auth/register", { onRequest: limitJson("auth:register:ip", registerIpLimit) }, async (request, reply) => {
-    const { email, displayName, password } = payload(registerSchema, request.body);
+    const { email, displayName, password } = parseInput(registerSchema, request.body);
     const passwordHash = await passwords.hash(password);
     const user = await users.create({ email, displayName, passwordHash, quotaBytes: config.defaultQuotaBytes });
     if (!user) throw new ApiError(409, "EMAIL_IN_USE", "An account already uses this email address.");
@@ -102,7 +91,7 @@ export function registerAuthRoutes(app: FastifyInstance, config: ApiConfig, depe
   });
 
   app.post("/api/v1/auth/login", { onRequest: limitJson("auth:login:ip", loginIpLimit) }, async (request, reply) => {
-    const { email, password } = payload(loginSchema, request.body);
+    const { email, password } = parseInput(loginSchema, request.body);
     await checkRate(reply, "auth:login:email", JSON.stringify([request.ip, email]), loginEmailLimit);
 
     const user = await users.findByEmail(email);

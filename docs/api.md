@@ -1,6 +1,6 @@
 # HTTP API
 
-The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. Phase 2 exposes authentication and health. Later phases add drive, upload, and sharing domains.
+The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, and activity. Later phases add uploads, versions, and sharing.
 
 ## Requests and errors
 
@@ -73,3 +73,45 @@ unset cloudvault_demo_login
 | --- | --- | --- | --- |
 | `GET /health` | Public | `200 { "status": "ok" }` when the API process serves requests | A stopped process cannot respond. |
 | `GET /ready` | Public | `200 { "status": "ready" }` after PostgreSQL checks the user table and Redis answers `PING` | `503 DEPENDENCY_UNAVAILABLE` if either dependency fails or times out. |
+
+## Drive items and folders
+
+All drive routes require a valid session. The API derives the owner from the session and scopes metadata, folders, and activity to that owner's drive.
+
+| Method and route | Request | Success |
+| --- | --- | --- |
+| `GET /api/v1/drive/items` | Optional `view`, `parentId`, `sort`, `order`, `type`, `limit`, and `cursor` query parameters | `200 { items, nextCursor }` |
+| `GET /api/v1/drive/items/:itemId` | Live item UUID | `200 { item }` |
+| `GET /api/v1/drive/items/:itemId/breadcrumbs` | Live item UUID | `200 { items: [{ id, name, kind }, ...] }`, ordered from the top-level item to the selected item |
+| `POST /api/v1/drive/folders` | `{ name, parentId? }`. A null or omitted parent is the drive root. | `201 { item }` |
+| `PATCH /api/v1/drive/items/:itemId` | One or more of `{ name?, parentId?, starred? }`. Set `parentId` to null to move to the root. | `200 { item }` |
+| `DELETE /api/v1/drive/items/:itemId` | Item UUID | `204`; moves the item to Trash |
+| `POST /api/v1/drive/items/:itemId/restore` | Explicitly trashed item UUID | `200 { item }`; restores the original location |
+| `POST /api/v1/drive/items/:itemId/copy` | Live folder UUID, optional `{ name?, parentId? }` | `201 { item }`; copies a tree of visible folders |
+| `DELETE /api/v1/drive/items/:itemId/permanent` | Explicitly trashed folder UUID | `204`; permanently removes a folder-only tree |
+
+The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Metadata describes logical files. Multipart completion will publish file records in Phase 4. Copy and permanent purge currently accept folder-only trees. Content-backed copies and purges need version, quota, and object-store handling.
+
+The list endpoint defaults to top-level `view=folder`. Supply `parentId` to list a specific live folder's direct children. Other views are `recent` for live items across the drive, `starred` for live favorites, and `trash` for topmost explicitly trashed items. `sort` accepts `name`, `size`, `type`, or `updated`. `order` accepts `asc` or `desc`. Folder listings default to name ascending. Global lists and search default to updated descending. `type` accepts `folder`, `image`, `video`, `document`, `audio`, `archive`, or `other`. `limit` defaults to 30 with a maximum of 100.
+
+Each drive item includes `id`, `parentId`, `name`, `kind`, `type`, `mimeType`, `sizeBytes`, `starred`, `createdAt`, `updatedAt`, and `trashedAt`. Sizes use decimal strings to preserve exact byte counts. A folder or a file with unknown size has a null `sizeBytes` and sorts as zero. Timestamps are ISO UTC strings.
+
+Use the returned `nextCursor` with the same view, filters, and sort. Null means the current page is the last. Cursors preserve exact PostgreSQL sort values and use the item UUID to break ties. Lists read the current drive on each request, so an item that changes its sort value between requests can move to another page.
+
+| Status | Drive error | Meaning |
+| --- | --- | --- |
+| 400 | `INVALID_CURSOR` | The cursor is invalid or belongs to another list context. |
+| 404 | `NOT_FOUND` | The resource is missing or unavailable in the current drive and view. |
+| 409 | `MOVE_CYCLE` | The proposed destination belongs to the folder or one of its descendants. |
+| 409 | `PARENT_IN_TRASH` | Restore the ancestor before changing the hidden item. |
+| 409 | `ITEM_NOT_TRASHED` | The folder must be in Trash before permanent removal. |
+| 409 | `FOLDER_HAS_FILES` | The folder tree contains files or the requested operation targets a file. |
+
+## Search and activity
+
+| Method and route | Request | Success |
+| --- | --- | --- |
+| `GET /api/v1/search` | `q` of 1–120 characters, plus optional `sort`, `order`, `type`, `limit`, and `cursor` | `200 { items, nextCursor }` across live, owned files and folders |
+| `GET /api/v1/activity` | Optional `limit` and `cursor` | `200 { items, nextCursor }`, newest first |
+
+Search matches case-insensitive filename substrings. The server treats search wildcard characters literally. Activity records contain `id`, `actorId`, `itemId`, `itemName`, `action`, `details`, and `occurredAt`. Name and identifier snapshots remain available after folder purge. The [database guide](database.md#drive-and-activity-behavior) lists the activity and Trash rules.

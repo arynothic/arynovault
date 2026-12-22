@@ -1,3 +1,4 @@
+import { DriveError } from "@cloudvault/db";
 import type { ErrorCode, ErrorResponse, FieldIssue } from "@cloudvault/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -32,6 +33,10 @@ export async function withDependencyDeadline<T>(work: PromiseLike<T>, timeoutMs 
 
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
+  if (error instanceof DriveError) {
+    const status = error.code === "NOT_FOUND" ? 404 : error.code === "INVALID_CURSOR" ? 400 : 409;
+    return new ApiError(status, error.code, error.message);
+  }
 
   const code = error instanceof Error && "code" in error ? error.code : undefined;
   if (typeof code === "string") {

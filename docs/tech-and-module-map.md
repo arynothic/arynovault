@@ -1,16 +1,16 @@
 # Technology and module map
 
-This map tracks the components implemented through Phase 2 and the boundaries established for later work.
+This map tracks the components implemented through Phase 3 and the boundaries established for later work.
 
 ## Workspace packages
 
 | Workspace | What and why | Where |
 | --- | --- | --- |
-| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) |
+| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) |
 | `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
 | `apps/worker` | Workspace reserved for the BullMQ background process. | [Manifest](../apps/worker/package.json) |
 | `packages/shared` | Browser-safe Zod schemas, user DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Error codes](../packages/shared/src/errors.ts) |
-| `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) |
+| `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
 | `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) |
 
 ## Service dependencies
@@ -30,7 +30,9 @@ This map tracks the components implemented through Phase 2 and the boundaries es
 | Name or pattern | Purpose | Code |
 | --- | --- | --- |
 | `users` | Normalized identity, password hash and exact quota counters. | [Schema](../packages/db/migrations/0001_core.sql) · [User queries](../packages/db/src/users.ts) |
-| `drive_items` | Logical files and folders with owner-scoped ancestry. | [Core migration](../packages/db/migrations/0001_core.sql) |
+| `drive_items` | Logical files and folders with owner-scoped ancestry, sortable metadata, favorites, and Trash markers. | [Core migration](../packages/db/migrations/0001_core.sql) · [Drive migration](../packages/db/migrations/0002_drive.sql) |
+| `drive_activity` | Owner-scoped activity with target snapshots that survive purge. | [Drive migration](../packages/db/migrations/0002_drive.sql) · [Activity writes](../packages/db/src/drive/mutations.ts) |
+| `pg_trgm` | Indexes case-insensitive filename substring search. | [Drive migration](../packages/db/migrations/0002_drive.sql) · [Drive queries](../packages/db/src/drive/items.ts) |
 | `schema_migrations` | Ordered, checksummed PostgreSQL migration ledger. | [Migration runner](../packages/db/src/migrate.ts) |
 | `cloudvault:session:{sha256(token)}` | User ID with an absolute Redis TTL. Only the browser holds the original credential. | [Auth store](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:auth:register:ip:{digest}` | Registration attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |

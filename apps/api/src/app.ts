@@ -1,10 +1,13 @@
+import type { DriveRepository } from "@cloudvault/db";
 import cors from "@fastify/cors";
 import Fastify, { LogController } from "fastify";
-import { registerAuthRoutes, type AuthDependencies } from "./auth";
+import { createSessionGuard, registerAuthRoutes, type AuthDependencies } from "./auth";
 import type { ApiConfig } from "./config";
+import { registerDriveRoutes } from "./drive";
 import { ApiError, dependencyUnavailable, sendError, withDependencyDeadline } from "./errors";
 
 interface ApiDependencies extends AuthDependencies {
+  drive?: DriveRepository;
   checkPostgres(): Promise<unknown>;
   checkRedis(): Promise<unknown>;
 }
@@ -79,5 +82,9 @@ export function createApi(config: ApiConfig, dependencies: ApiDependencies) {
   });
 
   registerAuthRoutes(app, config, dependencies);
+  if (dependencies.drive) {
+    const session = createSessionGuard(config, dependencies);
+    registerDriveRoutes(app, dependencies.drive, session.requireUser);
+  }
   return app;
 }

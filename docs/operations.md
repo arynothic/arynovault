@@ -95,7 +95,7 @@ bun run check
 bun run test:integration
 ```
 
-The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, Redis primitives, and signed requests against the private MinIO bucket. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
+The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, PostgreSQL drive mutations and concurrent folder moves, Redis primitives, and signed requests against the private MinIO bucket. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.

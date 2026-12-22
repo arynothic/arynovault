@@ -2,7 +2,7 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 2** adds a Bun API with registration, login, Redis-backed sessions and rate limits, and health and readiness probes. The service and UI milestones below track implementation progress.
+**Phase 3** adds an authenticated drive API with cycle-safe folder moves, keyset pagination, search, favorites, Trash, and activity history. The service and UI milestones below track implementation progress.
 
 ## Engineering highlights
 
@@ -73,7 +73,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [x] Phase 0. Planning, workspace scaffold, and tooling
 - [x] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
 - [x] Phase 2. Authentication, security, and API core
-- [ ] Phase 3. Folder hierarchy, file metadata, search, and activity
+- [x] Phase 3. Folder hierarchy, file metadata, search, and activity
 - [ ] Phase 4. Resumable multipart uploads
 - [ ] Phase 5. Immutable versions, downloads, and previews
 - [ ] Phase 6. Sharing, permissions, and quota breakdown

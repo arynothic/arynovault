@@ -1,4 +1,4 @@
-import { createDatabase, createUserRepository } from "@cloudvault/db";
+import { createDatabase, createDriveRepository, createUserRepository } from "@cloudvault/db";
 import { RedisClient } from "bun";
 import { createApi } from "./app";
 import { readApiConfig } from "./config";
@@ -26,6 +26,7 @@ async function start() {
   };
   const app = createApi(config, {
     users: createUserRepository(database),
+    drive: createDriveRepository(database),
     authStore: createRedisAuthStore(redisCommands, config.auth.sessionTtlSeconds),
     passwords,
     checkPostgres: async () => database`SELECT 1 FROM users LIMIT 0`,
