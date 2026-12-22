@@ -2,12 +2,12 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 4** adds resumable direct-to-storage multipart uploads, atomic quota reservations, and retry-safe version publication. The service and UI milestones below track implementation progress.
+**Phase 5** adds version history, non-destructive restores, historical downloads, and bounded previews. The service and UI milestones below track implementation progress.
 
 ## Engineering highlights
 
 - **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received, so reselecting a file after a refresh can resume at the first missing part.
-- **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the source version intact.
+- **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the original history intact. Current and historical bytes are reported separately.
 - **Atomic quota enforcement.** The owner’s PostgreSQL row serializes reservations, completion, and reclamation. Trash and history count toward usage until purged.
 - **Recoverable processing.** A transactional outbox records committed uploads for the BullMQ worker in Phase 7. Worker jobs will generate thumbnails, verify checksums, and clean up abandoned data.
 
@@ -75,7 +75,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [x] Phase 2. Authentication, security, and API core
 - [x] Phase 3. Folder hierarchy, file metadata, search, and activity
 - [x] Phase 4. Resumable multipart uploads
-- [ ] Phase 5. Immutable versions, downloads, and previews
+- [x] Phase 5. Immutable versions, downloads, and previews
 - [ ] Phase 6. Sharing, permissions, and quota breakdown
 - [ ] Phase 7. Background processing and garbage collection
 - [ ] Phase 8. Dashboard, drive views, and responsive UI

@@ -1,17 +1,17 @@
 # Technology and module map
 
-This map tracks the components implemented through Phase 4 and the boundaries established for later work.
+This map tracks the components implemented through Phase 5 and the boundaries established for later work.
 
 ## Workspace packages
 
 | Workspace | What and why | Where |
 | --- | --- | --- |
-| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) · [Upload routes](../apps/api/src/upload-routes.ts) |
+| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) · [Upload routes](../apps/api/src/upload-routes.ts) · [Version routes](../apps/api/src/version-routes.ts) |
 | `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
 | `apps/worker` | Workspace reserved for the BullMQ background process. | [Manifest](../apps/worker/package.json) |
 | `packages/shared` | Browser-safe Zod schemas, user DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Error codes](../packages/shared/src/errors.ts) |
 | `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
-| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) |
+| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) · [Version storage](../packages/storage/src/versions.ts) |
 
 ## Service dependencies
 
@@ -43,3 +43,5 @@ This map tracks the components implemented through Phase 4 and the boundaries es
 | `file_versions`, `upload_outbox` | Immutable payload records and the post-upload worker handoff. | [Publish transaction](../packages/db/src/uploads/settle.ts) · [Migration](../packages/db/migrations/0003_uploads.sql) |
 | `cloudvault:upload:progress:{id}` | Short-lived verified part snapshot for progress polling. | [Redis progress](../apps/api/src/upload-progress.ts) |
 | `cloudvault:rate:upload:init:{digest}` | Initialization attempts per upload owner. | [Upload routes](../apps/api/src/upload-routes.ts) · [Atomic limiter](../apps/api/src/security-store.ts) |
+| `version_deletions` | Tombstones for storage cleanup after a historical version is removed. | [Version repository](../packages/db/src/versions/index.ts) · [Version migration](../packages/db/migrations/0004_versions.sql) |
+| `derivatives/{ownerId}/{versionId}/` | Per-version preview and thumbnail object prefix, reserved for processing. | [Version migration](../packages/db/migrations/0004_versions.sql) · [Deletion cleanup](../apps/api/src/version-service.ts) |

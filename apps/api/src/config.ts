@@ -30,6 +30,7 @@ const envSchema = z.object({
   UPLOAD_PRESIGN_SECONDS: integer("300", 1, 900),
   UPLOAD_MAX_ACTIVE: integer("32", 1, 128),
   UPLOAD_INIT_LIMIT: integer("30", 1, 1000),
+  VERSION_READ_URL_SECONDS: integer("60", 1, 300),
 });
 
 function origins(values: string, production: boolean): string[] {
@@ -92,6 +93,7 @@ export function readApiConfig(input: Record<string, string | undefined> = proces
       maxActive: env.UPLOAD_MAX_ACTIVE,
       initLimit: env.UPLOAD_INIT_LIMIT,
     },
+    versions: { readUrlSeconds: env.VERSION_READ_URL_SECONDS },
     auth: {
       sessionTtlSeconds: env.AUTH_SESSION_TTL_SECONDS,
       rateWindowSeconds: env.AUTH_RATE_WINDOW_SECONDS,

@@ -8,9 +8,13 @@ import { registerUploadRoutes } from "./upload-routes";
 import type { UploadService } from "./upload-service";
 import { ApiError, dependencyUnavailable, sendError, withDependencyDeadline } from "./errors";
 
+import { registerVersionRoutes } from "./version-routes";
+import type { VersionService } from "./version-service";
+
 interface ApiDependencies extends AuthDependencies {
   drive?: DriveRepository;
   uploads?: UploadService;
+  versions?: VersionService;
   checkPostgres(): Promise<unknown>;
   checkRedis(): Promise<unknown>;
 }
@@ -88,5 +92,6 @@ export function createApi(config: ApiConfig, dependencies: ApiDependencies) {
   const session = createSessionGuard(config, dependencies);
   if (dependencies.drive) registerDriveRoutes(app, dependencies.drive, session.requireUser);
   if (dependencies.uploads) registerUploadRoutes(app, dependencies.uploads, session.requireUser, dependencies.authStore, config.uploads.initLimit);
+  if (dependencies.versions) registerVersionRoutes(app, dependencies.versions, session.requireUser);
   return app;
 }

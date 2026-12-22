@@ -1,12 +1,18 @@
 # Database
 
-PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, and activity. Multipart upload sessions and immutable version records track transfers and committed payloads. Later migrations extend authorization and processing metadata.
+PostgreSQL stores CloudVault’s durable metadata. The schema stores users, exact quota counters, drive metadata, and activity. Multipart upload sessions and immutable version records track transfers and committed payloads. Version records also hold processing status and derivative metadata. Later migrations extend authorization.
 
 ```mermaid
 erDiagram
     USERS ||--o{ DRIVE_ITEMS : owns
     DRIVE_ITEMS o|--o{ DRIVE_ITEMS : contains
     USERS ||--o{ DRIVE_ACTIVITY : owns
+    USERS ||--o{ FILE_VERSIONS : owns
+    USERS ||--o{ UPLOAD_SESSIONS : reserves
+    DRIVE_ITEMS ||--o{ FILE_VERSIONS : versions
+    UPLOAD_SESSIONS ||--o{ UPLOAD_PARTS : verifies
+    FILE_VERSIONS ||--o| UPLOAD_OUTBOX : publishes
+    USERS ||--o{ VERSION_DELETIONS : records
     USERS {
         uuid id PK
         text email UK
@@ -41,6 +47,42 @@ erDiagram
         text action
         jsonb details
         timestamptz occurred_at
+    }
+    FILE_VERSIONS {
+        uuid id PK
+        uuid file_id FK
+        integer version_number
+        text object_key UK
+        bigint size_bytes
+        uuid restored_from_version_id "History snapshot"
+        version_processing_state processing_status
+    }
+    UPLOAD_SESSIONS {
+        uuid id PK
+        uuid owner_id FK
+        uuid request_id
+        upload_state state
+        bigint expected_size
+        uuid restore_source_id "Pin until finished"
+        timestamptz expires_at
+    }
+    UPLOAD_PARTS {
+        uuid upload_id PK,FK
+        integer part_number PK
+        text etag
+        bigint size_bytes
+        timestamptz verified_at
+    }
+    UPLOAD_OUTBOX {
+        uuid version_id PK,FK
+        timestamptz created_at
+        timestamptz dispatched_at
+    }
+    VERSION_DELETIONS {
+        uuid version_id PK
+        uuid owner_id FK
+        text object_key
+        timestamptz purged_at
     }
     SCHEMA_MIGRATIONS {
         text filename PK
@@ -87,15 +129,20 @@ The local seed requires `DEMO_PASSWORD` and a loopback database URL. It creates 
 
 ## Upload and version tables
 
-The [upload migration](../packages/db/migrations/0003_uploads.sql) adds these records.
+The [upload migration](../packages/db/migrations/0003_uploads.sql) and [version migration](../packages/db/migrations/0004_versions.sql) define these records.
 
 | Table | Purpose and invariants |
 | --- | --- |
 | `upload_sessions` | Durable owner-scoped upload state and quota reservation. The request UUID is unique per owner. The session fixes the key, expected size, part count, checksum claim, target, and expiration. Terminal rows retain their result for retry. |
 | `upload_parts` | ETag, exact byte size, optional client digest claim, and verification marker per session and part number. The provider snapshot replaces provisional progress. |
 | `file_versions` | Immutable payload identity and metadata per file. Unique indexes prevent reuse of the object key or a file’s version number. A trigger protects payload columns. The linked drive item’s `current_version_id` must identify one of its own versions. |
+| `version_deletions` | Durable cleanup record keyed by deleted version ID. Retains the raw and derivative keys after metadata deletion and tracks purge time. |
 | `upload_outbox` | A pending post-upload event keyed by version ID. Publication creates it with the matching version, audit event, and quota settlement. |
 
 Active sessions include `initializing`, `active`, `completing`, and `aborting`. These states own the reserved bytes. Finished sessions have `completed` or `aborted` state and own no reservation. Completion charges the version to used bytes. Abort releases the reservation after cleanup. The expiry partial index lets a reaper find pending sessions without scanning finished rows. The worker dispatcher will read `upload_outbox_pending_idx` when background processing is added.
 
 Session-level advisory locks are keyed by the upload ID. Provider operations pin the connection. Transactions cover local database work. Transactions that touch owner quota and upload state take the owner row lock first.
+
+`upload_sessions.restore_source_id` separates restore reservations from browser uploads. The owner row lock serializes pin checks with historical version deletion. Terminal restore rows retain the source ID as audit metadata, independent of source retention. The version payload trigger protects restored-from identity along with the original bytes and metadata. Processing status, measured SHA-256 and the version-scoped derivative keys remain writable for processing.
+
+Version deletion rejects the current version and an active restore source. The deletion transaction removes the historical row, subtracts its bytes, and records object cleanup. The unique payload key and the constrained `derivatives/{ownerId}/{versionId}/` prefix let cleanup address the deleted version’s objects independently.

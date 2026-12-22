@@ -1,5 +1,5 @@
-import { createDatabase, createDriveRepository, createUploadRepository, createUserRepository } from "@cloudvault/db";
-import { createMultipartStorage, createStorageClients, readStorageConfig } from "@cloudvault/storage";
+import { createDatabase, createDriveRepository, createUploadRepository, createUserRepository, createVersionRepository } from "@cloudvault/db";
+import { createMultipartStorage, createStorageClients, createVersionStorage, readStorageConfig } from "@cloudvault/storage";
 import { RedisClient } from "bun";
 import { createApi } from "./app";
 import { readApiConfig } from "./config";
@@ -7,8 +7,9 @@ import { createPasswordService } from "./passwords";
 import { createRedisAuthStore } from "./security-store";
 import { createUploadProgress } from "./upload-progress";
 import { createUploadService } from "./upload-service";
+import { createVersionService } from "./version-service";
 
-async function start(reapOnly: boolean) {
+async function start(maintenance: "uploads" | "versions" | undefined) {
   const config = readApiConfig();
   const storage = createStorageClients(readStorageConfig());
   const database = createDatabase(config.databaseUrl);
@@ -27,8 +28,13 @@ async function start(reapOnly: boolean) {
       return redis.send(command, args);
     },
   };
-  const uploads = createUploadService(createUploadRepository(database), createMultipartStorage(storage),
-    createUploadProgress(redisCommands), config.uploads);
+  const multipart = createMultipartStorage(storage);
+  const progress = createUploadProgress(redisCommands);
+  const uploads = createUploadService(createUploadRepository(database), multipart, progress, config.uploads);
+  const versions = createVersionService({
+    versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"),
+    storage: createVersionStorage(storage), multipart, progress, settings: { ...config.uploads, ...config.versions },
+  });
   const closeDependencies = async () => {
     storage.client.destroy();
     if (storage.presigningClient !== storage.client) storage.presigningClient.destroy();
@@ -36,11 +42,17 @@ async function start(reapOnly: boolean) {
     await database.end({ timeout: 5 });
   };
 
-  if (reapOnly) {
+  if (maintenance) {
     try {
-      const result = await uploads.reapExpired();
-      console.info(JSON.stringify({ event: "upload_reap", ...result }));
-      if (result.failed.length > 0) process.exitCode = 1;
+      if (maintenance === "uploads") {
+        const result = await uploads.reapExpired();
+        console.info(JSON.stringify({ event: "upload_reap", ...result }));
+        if (result.failed.length > 0) process.exitCode = 1;
+      } else {
+        const result = await versions.maintain();
+        console.info(JSON.stringify({ event: "version_maintenance", ...result }));
+        if (result.failed.length > 0 || result.expired.failed.length > 0) process.exitCode = 1;
+      }
     } finally {
       await closeDependencies();
     }
@@ -52,6 +64,7 @@ async function start(reapOnly: boolean) {
     users: createUserRepository(database),
     drive: createDriveRepository(database),
     uploads,
+    versions,
     authStore: createRedisAuthStore(redisCommands, config.auth.sessionTtlSeconds),
     passwords,
     checkPostgres: async () => database`SELECT 1 FROM users LIMIT 0`,
@@ -81,7 +94,9 @@ async function start(reapOnly: boolean) {
 
 if (import.meta.main) {
   try {
-    await start(process.argv.includes("--reap-expired"));
+    const mode = process.argv.includes("--reap-expired") ? "uploads"
+      : process.argv.includes("--maintain-versions") ? "versions" : undefined;
+    await start(mode);
   } catch (error) {
     console.error(JSON.stringify({
       level: "error",

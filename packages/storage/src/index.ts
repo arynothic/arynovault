@@ -83,3 +83,4 @@ export function versionObjectKey(ownerId: string, versionId: string): string {
 }
 
 export { createMultipartStorage, type MultipartStorage, type StorageObject, type StoragePart } from "./multipart";
+export { createVersionStorage, type CopyVersionSource, type ReadObjectOptions, type VersionStorage } from "./versions";

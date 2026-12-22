@@ -86,6 +86,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota in bytes, used by registration and the demo seed. Defaults to 1 GiB. |
 | `UPLOAD_MAX_FILE_BYTES` | Enforced upload size ceiling. The template sets 1 GiB. |
 | `UPLOAD_TTL_SECONDS`, `UPLOAD_PRESIGN_SECONDS`, `UPLOAD_MAX_ACTIVE`, `UPLOAD_INIT_LIMIT` | See [multipart upload operations](#multipart-upload-operations). |
+| `VERSION_READ_URL_SECONDS` | Signed version read URL lifetime. Defaults to 60 seconds with a 300-second maximum. |
 | `DEMO_PASSWORD` | Local seed password, required only when running the seed. |
 
 ## Testing and troubleshooting
@@ -113,3 +114,9 @@ The storage identity needs bucket-level multipart listing and object-level creat
 Presigned parts bind `Content-Length`. Clients send a Blob of the returned size and let the browser generate the header. The CORS configuration exposes `ETag`. A browser receives a direct part URL, while the API uses its internal origin for enumeration, completion, and cancellation. Store the SDK connection to PostgreSQL directly or use session pooling. Session advisory locks require a pinned PostgreSQL backend.
 
 A repeated init with the same UUID can adopt a multipart upload created before a connection failure. If a completion times out, retry the same session ID. An object that already exists is verified by metadata and size before publishing its version. If cleanup fails, the reservation is retained while the session is aborting. Retrying DELETE completes the cleanup. Use the provider’s incomplete-multipart lifecycle rule as a storage-side safeguard for abandoned provider sessions. Run `bun run uploads:reap` to retry cleanup for a batch of up to 20 expired uploads. Phase 7 will schedule the same reaper routine and dispatch the durable upload outbox. [AWS incomplete upload lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)
+
+## Version operations
+
+Apply the version migration before deploying the API. Version restores require source read permission and write access to the new object key. Large copies also require the multipart permissions listed above. Copies are server-side, and the API sees only metadata. Keep the browser-facing S3 origin available for direct downloads and byte-range reads. Use a separate HTTPS storage origin for production previews. The browser can use the text-preview range supplied in the preview response. [AWS S3 copy operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html) · [AWS S3 GET ranges](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+Run `bun run versions:maintain` to retry pending historical object cleanup and expire abandoned restore reservations. The command reports failed record IDs for later retry. The API attempts the provider purge during historical version deletion and returns the pending status if that attempt fails.

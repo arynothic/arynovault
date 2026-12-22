@@ -1,4 +1,6 @@
 import type { UploadedPart, UploadInitInput, UploadPartInput } from "@cloudvault/shared";
+import { DriveError } from "../drive/cursor";
+import { VersionError } from "../versions";
 import type { Database } from "../database";
 import type { DriveSql } from "../drive/items";
 import { lockDriveOwner } from "../drive/mutations";
@@ -15,11 +17,19 @@ interface Reservation {
   partCount: number;
   ttlSeconds: number;
   maxActive: number;
+  restoreSourceId?: string;
 }
 
-async function getOwned(sql: DriveSql, ownerId: string, id: string, lock = false): Promise<UploadRow> {
+type Purpose = "upload" | "restore";
+
+function purposeFilter(sql: DriveSql, purpose: Purpose) {
+  return purpose === "restore" ? sql`restore_source_id IS NOT NULL` : sql`restore_source_id IS NULL`;
+}
+
+async function getOwned(sql: DriveSql, ownerId: string, id: string, purpose: Purpose, lock = false): Promise<UploadRow> {
   const [session] = await sql<UploadRow[]>`
     SELECT ${uploadColumns(sql)} FROM upload_sessions WHERE owner_id = ${ownerId} AND id = ${id}
+      AND ${purposeFilter(sql, purpose)}
     ${lock ? sql`FOR UPDATE` : sql``}
   `;
   if (!session) throw new UploadError("NOT_FOUND", "This upload could not be found.");
@@ -38,7 +48,7 @@ async function inTransaction<T>(sql: Database, operation: () => Promise<T>): Pro
   }
 }
 
-function controlOperations(sql: Database, session: UploadRow) {
+function controlOperations(sql: Database, session: UploadRow, purpose: Purpose) {
   const { id, ownerId } = session;
 
   return {
@@ -54,7 +64,7 @@ function controlOperations(sql: Database, session: UploadRow) {
     async beginCompletion(): Promise<void> {
       await inTransaction(sql, async () => {
         await lockDriveOwner(sql, ownerId);
-        const current = await getOwned(sql, ownerId, id, true);
+        const current = await getOwned(sql, ownerId, id, purpose, true);
         if (current.state === "active") requireActiveUpload(current);
         else if (current.state !== "completing") {
           throw new UploadError("UPLOAD_STATE_CONFLICT", "This upload cannot complete.");
@@ -77,7 +87,7 @@ function controlOperations(sql: Database, session: UploadRow) {
     /** A provider snapshot replaces provisional acknowledgments and retains matching client checksum claims. */
     async reconcile(parts: UploadedPart[]): Promise<void> {
       await inTransaction(sql, async () => {
-        await getOwned(sql, ownerId, id, true);
+        await getOwned(sql, ownerId, id, purpose, true);
         const snapshot = sql.json(parts.map(({ partNumber, etag, size }) => ({ part: partNumber, etag, size })));
         await sql`
           DELETE FROM upload_parts p WHERE p.upload_id = ${id} AND NOT EXISTS (
@@ -99,16 +109,19 @@ function controlOperations(sql: Database, session: UploadRow) {
   };
 }
 
-export function createUploadRepository(database: Database) {
+export function createUploadRepository(database: Database, purpose: Purpose = "upload") {
   return {
     async reserve(ownerId: string, request: UploadInitInput, reservation: Reservation): Promise<UploadRow> {
+      if ((purpose === "restore") !== (reservation.restoreSourceId !== undefined)) {
+        throw new Error("Invalid reservation purpose.");
+      }
       return database.begin(async (sql) => {
         const owner = await lockDriveOwner(sql, ownerId);
         const [existing] = await sql<UploadRow[]>`
           SELECT ${uploadColumns(sql)} FROM upload_sessions WHERE owner_id = ${ownerId} AND request_id = ${request.requestId}
         `;
         if (existing) {
-          if (existing.requestFingerprint !== reservation.fingerprint) {
+          if (existing.requestFingerprint !== reservation.fingerprint || existing.restoreSourceId !== (reservation.restoreSourceId ?? null)) {
             throw new UploadError("UPLOAD_REQUEST_CONFLICT", "This request ID belongs to a different upload.");
           }
           return existing;
@@ -126,22 +139,38 @@ export function createUploadRepository(database: Database) {
           throw new UploadError("UPLOAD_BUSY", "Complete or cancel an existing upload first.");
         }
         await validateUploadTarget(sql, { ownerId, existingFileId: request.fileId ?? null, parentId: request.parentId });
+        if (reservation.restoreSourceId !== undefined) {
+          const [source] = await sql<{ size: bigint; current: boolean }[]>`
+            SELECT v.size_bytes AS size, d.current_version_id = v.id AS current
+            FROM file_versions v JOIN drive_items d ON d.id = v.file_id AND d.owner_id = v.owner_id
+            WHERE v.id = ${reservation.restoreSourceId} AND v.file_id = ${request.fileId ?? null} AND v.owner_id = ${ownerId}
+          `;
+          if (!source || source.size !== expected) throw new DriveError("NOT_FOUND", "This version could not be found.");
+          if (source.current) throw new VersionError("VERSION_CURRENT", "This version is already current.");
+        }
 
         await sql`UPDATE users SET reserved_bytes = reserved_bytes + ${expected} WHERE id = ${ownerId}`;
         const [session] = await sql<UploadRow[]>`
           INSERT INTO upload_sessions (id, owner_id, request_id, request_fingerprint, parent_id, existing_file_id,
-            name, mime_type, expected_size, chunk_size, part_count, expected_sha256, change_note, object_key, expires_at)
+            name, mime_type, expected_size, chunk_size, part_count, expected_sha256, change_note, object_key, expires_at, restore_source_id)
           VALUES (${reservation.id}, ${ownerId}, ${request.requestId}, ${reservation.fingerprint}, ${request.parentId},
             ${request.fileId ?? null}, ${request.name}, ${request.mimeType}, ${expected}, ${reservation.chunkSize}, ${reservation.partCount},
             ${request.sha256 ?? null}, ${request.changeNote ?? null}, ${reservation.objectKey},
-            clock_timestamp() + make_interval(secs => ${reservation.ttlSeconds}))
+            clock_timestamp() + make_interval(secs => ${reservation.ttlSeconds}), ${reservation.restoreSourceId ?? null})
           RETURNING ${uploadColumns(sql)}
         `;
         if (!session) throw new Error("The upload reservation was not inserted.");
         return session;
       });
     },
-    get: (ownerId: string, id: string) => getOwned(database, ownerId, id),
+    get: (ownerId: string, id: string) => getOwned(database, ownerId, id, purpose),
+    async findRequest(ownerId: string, requestId: string) {
+      const [session] = await database<UploadRow[]>`
+        SELECT ${uploadColumns(database)} FROM upload_sessions WHERE owner_id = ${ownerId} AND request_id = ${requestId}
+          AND ${purposeFilter(database, purpose)}
+      `;
+      return session;
+    },
     async verifiedParts(id: string): Promise<UploadedPart[]> {
       const rows = await database<{ partNumber: number; etag: string; size: bigint }[]>`
         SELECT part_number AS "partNumber", etag, size_bytes AS size FROM upload_parts
@@ -151,7 +180,7 @@ export function createUploadRepository(database: Database) {
     },
     async acknowledge(ownerId: string, id: string, partNumber: number, part: UploadPartInput): Promise<void> {
       await database.begin(async (sql) => {
-        const session = await getOwned(sql, ownerId, id, true);
+        const session = await getOwned(sql, ownerId, id, purpose, true);
         requireActiveUpload(session);
         if (part.size !== expectedPartSize(session, partNumber)) {
           throw new UploadError("INVALID_UPLOAD_PART", "The reported part does not match the configured byte range.");
@@ -171,7 +200,7 @@ export function createUploadRepository(database: Database) {
     async control<T>(ownerId: string, id: string, operation: (
       session: UploadRow, control: ReturnType<typeof controlOperations>,
     ) => Promise<T>): Promise<T> {
-      await getOwned(database, ownerId, id);
+      await getOwned(database, ownerId, id, purpose);
       const sql = await database.reserve();
       try {
         const [lease] = await sql<{ locked: boolean }[]>`
@@ -179,8 +208,8 @@ export function createUploadRepository(database: Database) {
         `;
         if (!lease?.locked) throw new UploadError("UPLOAD_BUSY", "Another request is updating this upload. Try again.");
         try {
-          const session = await getOwned(sql, ownerId, id);
-          return await operation(session, controlOperations(sql, session));
+          const session = await getOwned(sql, ownerId, id, purpose);
+          return await operation(session, controlOperations(sql, session, purpose));
         } finally {
           await sql`SELECT pg_advisory_unlock(hashtextextended(${id}::text, 417031))`;
         }
@@ -191,7 +220,7 @@ export function createUploadRepository(database: Database) {
     expired(limit: number) {
       return database<{ id: string; ownerId: string }[]>`
         SELECT id, owner_id AS "ownerId" FROM upload_sessions
-        WHERE expires_at <= clock_timestamp() AND state NOT IN ('completed', 'aborted')
+        WHERE ${purposeFilter(database, purpose)} AND expires_at <= clock_timestamp() AND state NOT IN ('completed', 'aborted')
         ORDER BY expires_at, id LIMIT ${limit}
       `;
     },

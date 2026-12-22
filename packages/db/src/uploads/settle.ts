@@ -49,10 +49,10 @@ export async function publishUpload(sql: DriveSql, session: UploadRow, etag: str
   }
 
   const [inserted] = await sql<{ versionNumber: number }[]>`
-    INSERT INTO file_versions (id, owner_id, file_id, version_number, object_key, size_bytes, mime_type, etag, expected_sha256, uploader_id, change_note)
+    INSERT INTO file_versions (id, owner_id, file_id, version_number, object_key, size_bytes, mime_type, etag, expected_sha256, uploader_id, change_note, restored_from_version_id)
     SELECT ${session.id}, ${session.ownerId}, ${fileId}, COALESCE(MAX(version_number), 0) + 1,
       ${session.objectKey}, ${session.expectedSize}, ${session.mimeType}, ${etag},
-      ${session.sha256}, ${session.ownerId}, ${session.changeNote}
+      ${session.sha256}, ${session.ownerId}, ${session.changeNote}, ${session.restoreSourceId}
     FROM file_versions WHERE file_id = ${fileId}
     RETURNING version_number AS "versionNumber"
   `;
@@ -74,7 +74,9 @@ export async function publishUpload(sql: DriveSql, session: UploadRow, etag: str
     WHERE id = ${session.id} AND owner_id = ${session.ownerId}
   `;
   await appendDriveActivity(sql, session.ownerId, session.ownerId, { id: fileId, name },
-    session.existingFileId === null ? "file_uploaded" : "version_uploaded", { versionId: session.id, versionNumber });
+    session.restoreSourceId !== null ? "version_restored"
+      : session.existingFileId === null ? "file_uploaded" : "version_uploaded",
+    { versionId: session.id, versionNumber, ...(session.restoreSourceId === null ? {} : { sourceVersionId: session.restoreSourceId }) });
   await sql`INSERT INTO upload_outbox (version_id) VALUES (${session.id})`;
   return { fileId, versionId: session.id, versionNumber };
 }

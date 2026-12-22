@@ -1,6 +1,6 @@
 # HTTP API
 
-The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, and multipart uploads. Later phases add version reads, restore, and sharing.
+The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, multipart uploads, and version history. Sharing follows in Phase 6.
 
 ## Requests and errors
 
@@ -178,3 +178,33 @@ jq -n --arg etag "$cloudvault_etag" '{etag:$etag,size:1048576}' | \
   --data-binary @- "$cloudvault_api/$cloudvault_upload/parts/2/complete"
 curl -fsS -X POST -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" "$cloudvault_api/$cloudvault_upload/complete"
 ```
+
+## File versions and reads
+
+The endpoints below require the file owner’s session and an accessible file. State-changing requests require an allowed origin. Supply `versionId` to access a historical version of that file. Omitting it selects the current version.
+
+| Method and route | Request | Success |
+| --- | --- | --- |
+| `GET /api/v1/files/:fileId/versions` | `limit` from 1–100 and optional `before` version number | `200 { items, nextBefore, currentVersionId, currentBytes, historyBytes }` |
+| `GET /api/v1/files/:fileId/download` | Optional `versionId` | `200 { url, expiresIn, headers, name, version }` with an attachment URL |
+| `GET /api/v1/files/:fileId/preview` | Optional `versionId` | `200 { name, version, kind, access, thumbnail, truncated }` |
+| `POST /api/v1/files/:fileId/versions/:versionId/restore` | `{ requestId }` using a client-generated UUID | `200 { state: "completed", restoreId, result }`, or `202 { state: "copying", restoreId, completedParts, totalParts }` for a partial copy batch |
+| `DELETE /api/v1/files/:fileId/restores/:restoreId` | No body | `204` after abandoning an unpublished restore and releasing quota |
+| `DELETE /api/v1/files/:fileId/versions/:versionId` | Historical version UUID | `204` when the object purge finishes, or `202 { status: "purge_pending" }` after logical deletion with cleanup pending |
+
+Version history is descending by version number. Pass `nextBefore` back as `before` to obtain the next page. The current and historical byte totals are decimal strings for the full file, independent of the page. Each version includes its number, flags, size, MIME type, ETag, uploader, change note, creation time, checksum claim and measured SHA-256 when available, and processing status. A restored version includes `restoredFromVersionId`.
+
+A preview of text, Markdown, JSON, XML, or HTML source uses `text/plain`. Large text previews sign the first 256 KiB and return the required `Range` header in `access.headers`. Render text as text in the browser. Images use passive raster types and can include a separate thumbnail URL when a thumbnail exists. PDFs and supported media receive inline URLs. Audio and video can request byte ranges. For unsupported types `kind` is `unsupported` and `access` is null. The download route always uses an attachment with a sanitized filename.
+
+A restore copies the selected bytes into a new version, billed at its full size. Repeat the same restore request UUID after a timeout or `202` response. The previous current version and original source remain downloadable. The result uses the same `{ fileId, versionId, versionNumber }` shape as an upload.
+
+| Status | Version or restore error | Meaning |
+| --- | --- | --- |
+| 404 | `NOT_FOUND` | The file, version, or restore is unavailable for this owner. |
+| 409 | `VERSION_CURRENT` | Choose a historical version for this action. |
+| 409 | `VERSION_IN_USE` | An active restore pins the requested source version. |
+| 409 | `QUOTA_EXCEEDED`, `UPLOAD_REQUEST_CONFLICT`, `UPLOAD_BUSY`, `UPLOAD_STATE_CONFLICT`, `UPLOAD_TARGET_UNAVAILABLE` | The reservation, duplicate request, in-flight operation, or target requires attention. |
+| 410 | `UPLOAD_EXPIRED` | The restore deadline passed before the object was copied. |
+| 503 | `VERSION_STORAGE_ERROR`, `UPLOAD_STORAGE_ERROR` | Link signing or the provider copy could not be confirmed. Retry the request. |
+
+Read URLs are short-lived credentials. A URL that has already been issued can be used until it expires or the corresponding object is purged.

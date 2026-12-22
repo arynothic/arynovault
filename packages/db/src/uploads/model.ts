@@ -18,6 +18,7 @@ export interface UploadRow {
   requestFingerprint: string;
   parentId: string | null;
   existingFileId: string | null;
+  restoreSourceId: string | null;
   name: string;
   mimeType: string;
   expectedSize: bigint;
@@ -36,7 +37,8 @@ export interface UploadRow {
 export function uploadColumns(sql: DriveSql) {
   return sql`
     id, owner_id AS "ownerId", request_fingerprint AS "requestFingerprint", parent_id AS "parentId",
-    existing_file_id AS "existingFileId", name, mime_type AS "mimeType", expected_size AS "expectedSize",
+    existing_file_id AS "existingFileId", restore_source_id AS "restoreSourceId",
+    name, mime_type AS "mimeType", expected_size AS "expectedSize",
     chunk_size AS "chunkSize", part_count AS "partCount", expected_sha256 AS "sha256", change_note AS "changeNote",
     object_key AS "objectKey", multipart_id AS "multipartId", state, expires_at AS "expiresAt",
     file_id AS "fileId", version_number AS "versionNumber"

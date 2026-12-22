@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system. Phase 4 implements multipart uploads, quota reservations, and file version publication on top of the authenticated drive API. Each domain phase adds its implemented contracts and verification results here.
+This document describes the target system. Phase 5 adds version history, provider-side restores, authorized downloads, and previews on top of the upload-based publication model. Each domain phase adds its implemented contracts and verification results here.
 
 ```mermaid
 flowchart TD
@@ -120,6 +120,35 @@ PostgreSQL stores the upload state and reservation before a control-plane call. 
 
 Redis progress can expire or disappear. The default resume request queries the provider, verifies part lengths, and writes the resulting snapshot to PostgreSQL and Redis. The display polling option reads the cached or durable snapshot. An ETag identifies a storage part. The worker will compare a streamed SHA-256 digest with the optional expected digest.
 
+## File versions and non-destructive restore
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API
+    participant PG as PostgreSQL
+    participant S3 as S3 or MinIO
+    Client->>API: Restore an older version with a request UUID
+    API->>PG: Authorize file, lock owner, pin source, reserve bytes
+    API->>S3: Copy source bytes into a fresh key
+    alt More copy parts remain
+        API-->>Client: 202 with copied part count
+        Client->>API: Retry the same restore request
+        API->>S3: Reconcile and copy remaining ranges
+    end
+    API->>S3: Verify destination identifier and size
+    API->>PG: Publish new current version, settle quota, append activity
+    API-->>Client: New version identity
+    Client->>API: Request authorized historical preview
+    API->>PG: Resolve owner and selected version in one snapshot
+    API-->>Client: Short-lived, version-specific link
+    Client->>S3: GET payload or a byte range
+```
+
+A restore reuses the upload reservation and control state machine. It pins its source against deletion and reserves the full source size. The storage provider performs whole-object copies for small versions and resumable multipart copies for large ones. Browser upload routes reject restore reservations. The same publication transaction records a new immutable version and an outbox entry.
+
+Database version deletion removes an old version from the history and frees its accounted bytes. The transaction also retains a tombstone with its unique object and derivative keys for retryable physical cleanup. The current version pointer and sources pinned by active restores are protected. Read URLs are signed only after owner and version checks. Large text previews bind a fixed byte range in the signature. [Version API](api.md#file-versions-and-reads)
+
 ## Failure and recovery targets
 
 | Event | Recovery |
@@ -128,7 +157,9 @@ Redis progress can expire or disappear. The default resume request queries the p
 | Browser refresh | Recover the durable session ID and file fingerprint from IndexedDB. Verify the chosen local file and reconcile with S3 before resuming. |
 | Duplicate completion or lost response | Return the committed result keyed by upload session. After an ambiguous S3 outcome, verify the unique target object before finalizing metadata. |
 | S3 abort fails or races with completion | Preserve the aborting state and reservation until the provider confirms cleanup. The same cancel request or a later reaper pass can retry. |
+| Restore copy response is lost | Retry the restore request UUID. HEAD verifies a completed destination, and multipart copies resume from the provider’s part list. |
+| Historical version object cleanup fails | The version remains outside history, and the durable deletion record keeps its object keys available for retry. |
 | Worker process stops mid-job | Retry with bounded concurrency and backoff. Use idempotent job outputs and record durable processing state. |
 | Queue publish interrupted after database commit | Re-dispatch the committed outbox event. Consumers handle duplicate delivery. |
 
-The [architecture decisions](../README.md#documentation) define the trade-offs. Restore, sharing, and garbage collection sequence diagrams will accompany their implementation phases.
+The [architecture decisions](../README.md#documentation) define the trade-offs. Sharing and garbage collection sequence diagrams will accompany their implementation phases.

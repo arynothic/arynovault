@@ -14,11 +14,11 @@ interface UploadSettings {
   maxActive: number;
 }
 
-function storageError() {
+export function storageError() {
   return new UploadError("UPLOAD_STORAGE_ERROR", "Object storage could not confirm the operation. Try again.");
 }
 
-async function storageCall<T>(run: () => Promise<T>): Promise<T> {
+export async function storageCall<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch {
@@ -35,12 +35,38 @@ function present(session: UploadRow, parts: UploadedPart[]): UploadStatus {
   };
 }
 
-function objectETag(session: UploadRow, object: StorageObject): string {
+export function objectETag(session: UploadRow, object: StorageObject): string {
   const etag = eTagSchema.safeParse(object.etag);
   if (object.uploadId !== session.id || object.size !== Number(session.expectedSize) || !etag.success) {
     throw storageError();
   }
   return etag.data;
+}
+
+/** Discover an upload after a lost create response and clear duplicate provider sessions. */
+export function openMultipart(storage: MultipartStorage, session: UploadRow): Promise<string> {
+  return storageCall(async () => {
+    const available = await storage.findMultipart(session.objectKey);
+    const adopted = available[0];
+    const id = adopted ?? await storage.create(session.objectKey, session.id);
+    const uploads = adopted === undefined ? await storage.findMultipart(session.objectKey) : available;
+    for (const duplicate of uploads) {
+      if (duplicate !== id) await storage.abort(session.objectKey, duplicate);
+    }
+    return id;
+  });
+}
+
+export function verifiedParts(session: UploadRow, remote: UploadedPart[]): UploadedPart[] {
+  const verified = new Map<number, UploadedPart>();
+  for (const part of remote) {
+    if (!Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > session.partCount) continue;
+    const etag = eTagSchema.safeParse(part.etag);
+    if (part.size === expectedPartSize(session, part.partNumber) && etag.success) {
+      verified.set(part.partNumber, { partNumber: part.partNumber, size: part.size, etag: etag.data });
+    }
+  }
+  return [...verified.values()].sort((a, b) => a.partNumber - b.partNumber);
 }
 
 function providerPartError(error: unknown) {
@@ -61,43 +87,9 @@ export function createUploadService(
     const remote = await storageCall(() => storage.listParts(session.objectKey, multipartId));
     if (remote === null) return null;
 
-    const verified = new Map<number, UploadedPart>();
-    for (const part of remote) {
-      if (!Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > session.partCount) continue;
-      const etag = eTagSchema.safeParse(part.etag);
-      if (part.size === expectedPartSize(session, part.partNumber) && etag.success) {
-        verified.set(part.partNumber, { partNumber: part.partNumber, size: part.size, etag: etag.data });
-      }
-    }
-    return [...verified.values()].sort((a, b) => a.partNumber - b.partNumber);
+    return verifiedParts(session, remote);
   }
 
-  async function abort(ownerId: string, id: string) {
-    await repository.control(ownerId, id, async (session, control) => {
-      if (session.state === "aborted") return;
-      if (session.state === "completed") throw new UploadError("UPLOAD_STATE_CONFLICT", "A published upload cannot be canceled.");
-      await control.beginAbort();
-
-      await storageCall(async () => {
-        if (session.partCount > 0) {
-          const uploads = new Set(await storage.findMultipart(session.objectKey));
-          if (session.multipartId !== null) uploads.add(session.multipartId);
-          for (const multipartId of uploads) await storage.abort(session.objectKey, multipartId);
-          if ((await storage.findMultipart(session.objectKey)).length > 0) throw storageError();
-        }
-
-        const object = await storage.head(session.objectKey);
-        if (object) {
-          if (object.uploadId !== session.id) throw storageError();
-          await storage.deleteUnpublished(session.objectKey, object.providerVersionId);
-          if (await storage.head(session.objectKey)) throw storageError();
-        }
-      });
-
-      await control.finishAbort();
-      await progress.clear(id);
-    });
-  }
 
   return {
     async init(ownerId: string, input: UploadInitInput): Promise<UploadStatus> {
@@ -118,20 +110,8 @@ export function createUploadService(
       return repository.control(ownerId, reserved.id, async (session, control) => {
         if (session.state !== "initializing") return present(session, []);
         if (session.expiresAt.getTime() <= Date.now()) throw new UploadError("UPLOAD_EXPIRED", "This upload session has expired.");
-        const multipartId = session.partCount === 0 ? null : await storageCall(async () => {
-          const available = await storage.findMultipart(session.objectKey);
-          const adopted = available[0];
-          if (adopted !== undefined) {
-            for (const duplicate of available.slice(1)) await storage.abort(session.objectKey, duplicate);
-            return adopted;
-          }
-          const created = await storage.create(session.objectKey, session.id);
-          const uploads = await storage.findMultipart(session.objectKey);
-          for (const duplicate of uploads) {
-            if (duplicate !== created) await storage.abort(session.objectKey, duplicate);
-          }
-          return created;
-        });
+        const multipartId = session.partCount === 0 ? null : await openMultipart(storage, session);
+
         return present(await control.activate(multipartId), []);
       });
     },
@@ -215,6 +195,40 @@ export function createUploadService(
         return finish(object);
       });
     },
+    ...createUploadCleanup(repository, storage, progress),
+  };
+}
+
+export function createUploadCleanup(repository: UploadRepository, storage: MultipartStorage, progress: UploadProgress) {
+  async function abort(ownerId: string, id: string) {
+    await repository.control(ownerId, id, async (session, control) => {
+      if (session.state === "aborted") return;
+      if (session.state === "completed") throw new UploadError("UPLOAD_STATE_CONFLICT", "A published upload cannot be canceled.");
+      await control.beginAbort();
+
+      await storageCall(async () => {
+        if (session.partCount > 0) {
+          const uploads = new Set(await storage.findMultipart(session.objectKey));
+          if (session.multipartId !== null) uploads.add(session.multipartId);
+          for (const multipartId of uploads) await storage.abort(session.objectKey, multipartId);
+          if ((await storage.findMultipart(session.objectKey)).length > 0) throw storageError();
+        }
+
+        const object = await storage.head(session.objectKey);
+        if (object) {
+          if (object.uploadId !== session.id) throw storageError();
+          await storage.deleteUnpublished(session.objectKey, object.providerVersionId);
+          if (await storage.head(session.objectKey)) throw storageError();
+        }
+      });
+
+      await control.finishAbort();
+      await progress.clear(id);
+    });
+  }
+
+
+  return {
     abort,
     /** The worker can retry individual expired sessions without losing the rest of a maintenance batch. */
     async reapExpired(limit = 20) {

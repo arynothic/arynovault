@@ -66,7 +66,7 @@ export type Breadcrumb = Pick<DriveItem, "id" | "name" | "kind">;
 
 export const driveActions = [
   "folder_created", "item_renamed", "item_moved", "item_starred", "item_unstarred",
-  "item_trashed", "item_restored", "folder_copied", "folder_purged", "file_uploaded", "version_uploaded",
+  "item_trashed", "item_restored", "folder_copied", "folder_purged", "file_uploaded", "version_uploaded", "version_restored", "version_deleted",
 ] as const;
 
 export interface ActivityEvent {

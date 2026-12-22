@@ -1,4 +1,4 @@
-import { DriveError, UploadError } from "@cloudvault/db";
+import { DriveError, UploadError, VersionError } from "@cloudvault/db";
 import type { ErrorCode, ErrorResponse, FieldIssue } from "@cloudvault/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -49,6 +49,10 @@ function normalizeError(error: unknown): ApiError {
 
   if (error instanceof UploadError) {
     return new ApiError(uploadStatuses[error.code] ?? 409, error.code, error.message);
+  }
+
+  if (error instanceof VersionError) {
+    return new ApiError(error.code === "VERSION_STORAGE_ERROR" ? 503 : 409, error.code, error.message);
   }
 
   const code = error instanceof Error && "code" in error ? error.code : undefined;

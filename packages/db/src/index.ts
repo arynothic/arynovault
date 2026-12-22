@@ -6,3 +6,4 @@ export {
   createUploadRepository, expectedPartSize, requireActiveUpload, uploadResult,
   UploadError, type UploadRepository, type UploadRow,
 } from "./uploads";
+export { createVersionRepository, presentVersion, VersionError, type VersionDeletion, type VersionRepository, type VersionRow } from "./versions";
