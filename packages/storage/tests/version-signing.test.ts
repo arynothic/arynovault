@@ -19,8 +19,12 @@ test("version link signs response headers and a text limit without restricting m
     expect(limited.searchParams.get("response-content-disposition")).toBe(options.disposition);
     expect(limited.searchParams.get("response-cache-control")).toBe("private, no-store");
 
-    const streamed = new URL(await storage.signRead({ ...options, contentType: "video/mp4" }));
+    const streamed = new URL(await storage.signRead({
+      ...options, contentType: "video/mp4", signingDate: new Date("2026-01-01T12:15:20.500Z"),
+    }));
     expect(streamed.searchParams.get("X-Amz-SignedHeaders")?.split(";")).not.toContain("range");
+    expect(streamed.searchParams.get("X-Amz-Date")).toBe("20260101T121520Z");
+    expect(streamed.searchParams.get("X-Amz-Expires")).toBe("60");
   } finally {
     client.destroy();
   }

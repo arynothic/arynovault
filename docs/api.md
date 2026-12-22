@@ -1,6 +1,6 @@
 # HTTP API
 
-The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, multipart uploads, and version history. Sharing follows in Phase 6.
+The API uses JSON and versioned application routes under `/api/v1`. Health probes are unversioned. The API exposes authentication, health, drive metadata, search, activity, uploads, version history, sharing, and storage usage.
 
 ## Requests and errors
 
@@ -76,7 +76,7 @@ unset cloudvault_demo_login
 
 ## Drive items and folders
 
-All drive routes require a valid session. The API derives the owner from the session and scopes metadata, folders, and activity to that owner's drive.
+All drive routes require a valid session. The item owner has full access. Viewers can read and star accessible items for themselves. Editors can also create in a shared folder, rename, move, copy folder trees, trash, and restore. A collaborator move requires editor access to the item and both parent folders within the same drive. Permanent deletion requires the owner. Activity is scoped to the signed-in user's own drive and records collaborator actions against it.
 
 | Method and route | Request | Success |
 | --- | --- | --- |
@@ -92,16 +92,17 @@ All drive routes require a valid session. The API derives the owner from the ses
 
 The folder names accepted by create, rename, and copy contain 1–255 UTF-8 bytes after trimming. Slashes, control characters, `.` and `..` are rejected. Metadata describes logical files. Multipart completion publishes file records. Copy and permanent purge currently accept folder-only trees. Content-backed copies and purges need version, quota, and object-store handling.
 
-The list endpoint defaults to top-level `view=folder`. Supply `parentId` to list a specific live folder's direct children. Other views are `recent` for live items across the drive, `starred` for live favorites, and `trash` for topmost explicitly trashed items. `sort` accepts `name`, `size`, `type`, or `updated`. `order` accepts `asc` or `desc`. Folder listings default to name ascending. Global lists and search default to updated descending. `type` accepts `folder`, `image`, `video`, `document`, `audio`, `archive`, or `other`. `limit` defaults to 30 with a maximum of 100.
+The list endpoint defaults to top-level `view=folder` in the signed-in user's drive. Supply `parentId` to list a specific accessible folder's direct children. Other views are `recent` for all accessible live items, `starred` for the signed-in user's live favorites, `shared` for the outermost accessible grant roots owned by others, and `trash` for topmost explicitly trashed items in the signed-in user's own drive. `sort` accepts `name`, `size`, `type`, or `updated`. `order` accepts `asc` or `desc`. Folder listings default to name ascending. Global lists and search default to updated descending. `type` accepts `folder`, `image`, `video`, `document`, `audio`, `archive`, or `other`. `limit` defaults to 30 with a maximum of 100.
 
-Each drive item includes `id`, `parentId`, `name`, `kind`, `type`, `mimeType`, `sizeBytes`, `starred`, `createdAt`, `updatedAt`, and `trashedAt`. Sizes use decimal strings to preserve exact byte counts. A folder or a file with unknown size has a null `sizeBytes` and sorts as zero. Timestamps are ISO UTC strings.
+Each drive item includes `id`, `ownerId`, `permission` (`owner`, `editor`, or `viewer`), `parentId`, `name`, `kind`, `type`, `mimeType`, `sizeBytes`, `starred`, `createdAt`, `updatedAt`, and `trashedAt`. Breadcrumbs begin at the highest accessible shared ancestor for collaborators. Sizes use decimal strings to preserve exact byte counts. A folder or a file with unknown size has a null `sizeBytes` and sorts as zero. Timestamps are ISO UTC strings.
 
 Use the returned `nextCursor` with the same view, filters, and sort. Null means the current page is the last. Cursors preserve exact PostgreSQL sort values and use the item UUID to break ties. Lists read the current drive on each request, so an item that changes its sort value between requests can move to another page.
 
 | Status | Drive error | Meaning |
 | --- | --- | --- |
 | 400 | `INVALID_CURSOR` | The cursor is invalid or belongs to another list context. |
-| 404 | `NOT_FOUND` | The resource is missing or unavailable in the current drive and view. |
+| 403 | `FORBIDDEN` | The effective role cannot perform this action. |
+| 404 | `NOT_FOUND` | The resource is missing or unavailable to the signed-in user and current view. |
 | 409 | `MOVE_CYCLE` | The proposed destination belongs to the folder or one of its descendants. |
 | 409 | `PARENT_IN_TRASH` | Restore the ancestor before changing the hidden item. |
 | 409 | `ITEM_NOT_TRASHED` | The folder must be in Trash before permanent removal. |
@@ -111,14 +112,14 @@ Use the returned `nextCursor` with the same view, filters, and sort. Null means 
 
 | Method and route | Request | Success |
 | --- | --- | --- |
-| `GET /api/v1/search` | `q` of 1–120 characters, plus optional `sort`, `order`, `type`, `limit`, and `cursor` | `200 { items, nextCursor }` across live, owned files and folders |
+| `GET /api/v1/search` | `q` of 1–120 characters, plus optional `sort`, `order`, `type`, `limit`, and `cursor` | `200 { items, nextCursor }` across owned and shared live items the user can access |
 | `GET /api/v1/activity` | Optional `limit` and `cursor` | `200 { items, nextCursor }`, newest first |
 
 Search matches case-insensitive filename substrings. The server treats search wildcard characters literally. Activity records contain `id`, `actorId`, `itemId`, `itemName`, `action`, `details`, and `occurredAt`. Name and identifier snapshots remain available after folder purge. The [database guide](database.md#drive-and-activity-behavior) lists the activity and Trash rules.
 
 ## Multipart uploads
 
-All upload routes require the owner’s session. Send an allowed `Origin` on mutation requests. The browser sends approved byte ranges directly to the returned object-storage URL, using a `PUT` with the exact part size. The browser supplies the signed `Content-Length` from the Blob body. Read the `ETag` response header after the PUT.
+All upload routes require a session. Initialization requires editor access to the target folder or existing file. The drive owner pays for uploads and can manage their drive's reservations. A collaborator can manage only their own upload and must retain editor access to the target. Request UUIDs are scoped to the uploader. Send an allowed `Origin` on mutation requests. The browser sends approved byte ranges directly to the returned object-storage URL, using a `PUT` with the exact part size. The browser supplies the signed `Content-Length` from the Blob body. Read the `ETag` response header after the PUT.
 
 | Method and route | Request | Success |
 | --- | --- | --- |
@@ -136,7 +137,8 @@ Upload status includes `id`, `state`, `expectedSize`, `chunkSize`, `partCount`, 
 | Status | Upload error | Meaning |
 | --- | --- | --- |
 | 400 | `UPLOAD_TYPE_MISMATCH`, `INVALID_UPLOAD_PART` | The extension and MIME pair or the part bounds failed validation. |
-| 404 | `NOT_FOUND` | The upload or target is unavailable to the current owner. |
+| 403 | `FORBIDDEN` | The signed-in user can see the target but lacks editor access. |
+| 404 | `NOT_FOUND` | The upload or target is unavailable to the signed-in user. |
 | 409 | `QUOTA_EXCEEDED`, `UPLOAD_REQUEST_CONFLICT` | Insufficient byte quota or a request UUID was reused with different metadata. |
 | 409 | `UPLOAD_BUSY` | Another request controls the session or the active upload limit is reached. |
 | 409 | `UPLOAD_STATE_CONFLICT`, `UPLOAD_TARGET_UNAVAILABLE` | The state disallows this operation or the target needs to be restored. |
@@ -181,7 +183,7 @@ curl -fsS -X POST -b "$cloudvault_cookie_jar" -H "$cloudvault_origin" "$cloudvau
 
 ## File versions and reads
 
-The endpoints below require the file owner’s session and an accessible file. State-changing requests require an allowed origin. Supply `versionId` to access a historical version of that file. Omitting it selects the current version.
+The endpoints below require a session and an accessible file. Viewers can list, preview, and download versions. Editors can also start and cancel their own restores. The owner can cancel any restore and delete historical versions. State-changing requests require an allowed origin. Supply `versionId` to access a historical version of that file. Omitting it selects the current version.
 
 | Method and route | Request | Success |
 | --- | --- | --- |
@@ -200,7 +202,8 @@ A restore copies the selected bytes into a new version, billed at its full size.
 
 | Status | Version or restore error | Meaning |
 | --- | --- | --- |
-| 404 | `NOT_FOUND` | The file, version, or restore is unavailable for this owner. |
+| 403 | `FORBIDDEN` | The effective role cannot restore or delete the version. |
+| 404 | `NOT_FOUND` | The file, version, or restore is unavailable to the signed-in user. |
 | 409 | `VERSION_CURRENT` | Choose a historical version for this action. |
 | 409 | `VERSION_IN_USE` | An active restore pins the requested source version. |
 | 409 | `QUOTA_EXCEEDED`, `UPLOAD_REQUEST_CONFLICT`, `UPLOAD_BUSY`, `UPLOAD_STATE_CONFLICT`, `UPLOAD_TARGET_UNAVAILABLE` | The reservation, duplicate request, in-flight operation, or target requires attention. |
@@ -208,3 +211,35 @@ A restore copies the selected bytes into a new version, billed at its full size.
 | 503 | `VERSION_STORAGE_ERROR`, `UPLOAD_STORAGE_ERROR` | Link signing or the provider copy could not be confirmed. Retry the request. |
 
 Read URLs are short-lived credentials. A URL that has already been issued can be used until it expires or the corresponding object is purged.
+
+## Sharing
+
+The closest grant for an account sets its role. A direct Viewer grant overrides an inherited Editor grant. Revoking a direct grant restores any applicable inherited role. Only owners manage collaborators and links. Sharing a folder applies to its visible descendants, including new items.
+
+| Method and route | Access | Request | Success |
+| --- | --- | --- | --- |
+| `GET /api/v1/users/lookup` | Session | Exact `email` query parameter | `200 { user: { userId, email, displayName } }` |
+| `GET /api/v1/drive/items/:itemId/shares` | Owner | Live item UUID | `200 { collaborators, links }` with direct grants and link metadata |
+| `POST /api/v1/drive/items/:itemId/shares/collaborators` | Owner | `{ email, role }` with `role` set to `viewer` or `editor` | `200 { collaborator }` after adding or replacing a direct grant |
+| `PATCH /api/v1/drive/items/:itemId/shares/collaborators/:userId` | Owner | `{ role }` | `200 { collaborator }` for an existing direct grant |
+| `DELETE /api/v1/drive/items/:itemId/shares/collaborators/:userId` | Owner | Live item and recipient UUIDs | `204` after revocation or if the grant is already absent |
+| `POST /api/v1/drive/items/:itemId/shares/links` | Owner | `{ audience?, scope?, expiresAt?, password? }` | `201 { token, link }` |
+| `DELETE /api/v1/drive/items/:itemId/shares/links/:linkId` | Owner | Live item and link UUIDs | `204` after revocation or if already unavailable |
+| `POST /api/v1/shares/redeem` | Public link token, or token and session with existing access for a private link | `{ token, password?, itemId?, versionId?, action?, after? }` | `200` with scoped metadata, folder contents, or a short-lived file URL |
+
+A collaborator includes `userId`, `email`, `displayName` and `role`. A link includes `id`, `audience`, `scope`, nullable `expiresAt` and `revokedAt` ISO timestamps, `passwordProtected` and `createdAt`. Creation defaults to `public` and `view`. Use `private` for a link only usable by signed-in accounts that already have access. Use `download` to grant original-object downloads. Passwords accept 8–128 characters. Set `expiresAt` to a future ISO date-time with an explicit offset. The 43-character URL-safe token is returned once. Include it in the redemption JSON body.
+
+Redemption defaults to `action: "browse"`. It returns `{ item, scope, children, nextAfter }`. For a folder, use `nextAfter` as `after` to continue the folder's 50-item UUID-ordered page. To open a descendant, pass its UUID as `itemId`, or omit it to open the link root. For a file, `preview` and `download` also return `{ kind, version, access, truncated }`, with an optional `versionId` to select a historical payload. `access` is null when no preview is available. A view link can render bounded text or an available raster derivative. Download links can issue original-object preview and attachment URLs. A URL lifetime never exceeds the configured read TTL or the share's remaining lifetime.
+
+| Status | Sharing error | Meaning |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | The email, role, expiration, token format, or request fields failed validation. |
+| 401 | `UNAUTHENTICATED`, `SHARE_PASSWORD_REQUIRED`, `SHARE_PASSWORD_INVALID` | Provide the required session or link password. |
+| 403 | `FORBIDDEN` | The role or link scope denies the action, or the private link requires a session. |
+| 404 | `NOT_FOUND` | The account, item, grant, link, or version is unavailable. Revoked and expired links return this status. |
+| 429 | `RATE_LIMITED` | Retry after the number of seconds indicated in `Retry-After`. |
+| 503 | `DEPENDENCY_UNAVAILABLE`, `SERVICE_BUSY`, `VERSION_STORAGE_ERROR` | Retry after a dependency or password verifier recovers. |
+
+## Quota
+
+`GET /api/v1/quota` requires a session and returns `{ quotaBytes, usedBytes, reservedBytes, availableBytes, currentBytes, historyBytes, trashBytes, categories }` for the account's own drive. All counts are exact decimal strings. `categories` splits `currentBytes` across `image`, `video`, `document`, `audio`, `archive`, and `other`. `historyBytes` counts retained non-current versions. `trashBytes` includes both current and historical versions hidden by Trash and overlaps those totals. `availableBytes` equals `quotaBytes - usedBytes - reservedBytes`. Uploads by collaborators are billed to the owner of the drive where the version is stored.

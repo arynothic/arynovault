@@ -15,6 +15,7 @@ export class UploadError extends Error {
 export interface UploadRow {
   id: string;
   ownerId: string;
+  actorId: string;
   requestFingerprint: string;
   parentId: string | null;
   existingFileId: string | null;
@@ -36,7 +37,7 @@ export interface UploadRow {
 
 export function uploadColumns(sql: DriveSql) {
   return sql`
-    id, owner_id AS "ownerId", request_fingerprint AS "requestFingerprint", parent_id AS "parentId",
+    id, owner_id AS "ownerId", actor_id AS "actorId", request_fingerprint AS "requestFingerprint", parent_id AS "parentId",
     existing_file_id AS "existingFileId", restore_source_id AS "restoreSourceId",
     name, mime_type AS "mimeType", expected_size AS "expectedSize",
     chunk_size AS "chunkSize", part_count AS "partCount", expected_sha256 AS "sha256", change_note AS "changeNote",

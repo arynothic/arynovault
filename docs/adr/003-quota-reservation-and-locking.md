@@ -8,7 +8,7 @@ Concurrent uploads, copies, restores and purges may affect the same owner’s st
 
 ## Decision
 
-Use PostgreSQL byte counters and an immutable expected size in each reservation. In one transaction, lock the owner row with `SELECT ... FOR UPDATE`, check whether used bytes plus reserved bytes plus the new request fit, increment reserved bytes, and insert the durable reservation. Keep provider network calls outside that transaction.
+Use PostgreSQL byte counters and an immutable expected size in each reservation. In one transaction, lock the billed owner's row with `SELECT ... FOR NO KEY UPDATE`, check whether used bytes plus reserved bytes plus the new request fit, insert the durable reservation, and increment reserved bytes. This lock excludes other quota writers while remaining compatible with foreign-key references to users as collaborators. Keep provider network calls outside that transaction. [PostgreSQL row-level locks](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)
 
 Completion moves the reservation into used bytes in the same transaction as recording the version. Abort or expiry releases the reservation exactly once when the cleanup outcome is resolved. Purge removes retained version bytes from usage in the same transaction that makes those versions unreachable and records durable garbage collection work. Maintain one row lock order for operations that touch both quota and file metadata.
 

@@ -13,7 +13,7 @@ test.skipIf(process.env.CLOUDVAULT_INTEGRATION !== "1")("PostgreSQL serializes m
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`;
     const result = await Promise.all([migrate(database), migrate(database)]);
-    expect(result.filter((applied) => applied.length > 0)).toEqual([["0001_core.sql", "0002_drive.sql", "0003_uploads.sql", "0004_versions.sql"]]);
+    expect(result.filter((applied) => applied.length > 0)).toEqual([["0001_core.sql", "0002_drive.sql", "0003_uploads.sql", "0004_versions.sql", "0005_sharing.sql"]]);
     expect(await migrate(database)).toEqual([]);
 
     await seedDemo(database, "local-fixture-password", 1073741824n);

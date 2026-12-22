@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CursorPage, DriveListQuery, ErrorCode } from "@cloudvault/shared";
 
 type DriveErrorCode = Extract<ErrorCode,
-  "NOT_FOUND" | "INVALID_CURSOR" | "MOVE_CYCLE" | "PARENT_IN_TRASH" | "ITEM_NOT_TRASHED" | "FOLDER_HAS_FILES">;
+  "NOT_FOUND" | "FORBIDDEN" | "INVALID_CURSOR" | "MOVE_CYCLE" | "PARENT_IN_TRASH" | "ITEM_NOT_TRASHED" | "FOLDER_HAS_FILES">;
 
 export class DriveError extends Error {
   constructor(readonly code: DriveErrorCode, message: string) {

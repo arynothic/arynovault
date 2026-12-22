@@ -2,13 +2,14 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 5** adds version history, non-destructive restores, historical downloads, and bounded previews. The service and UI milestones below track implementation progress.
+**Phase 6** adds inherited collaborator permissions, revocable share links, a Shared with me API view, and storage breakdowns that distinguish current files, history, and Trash.
 
 ## Engineering highlights
 
 - **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received, so reselecting a file after a refresh can resume at the first missing part.
 - **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the original history intact. Current and historical bytes are reported separately.
 - **Atomic quota enforcement.** The owner’s PostgreSQL row serializes reservations, completion, and reclamation. Trash and history count toward usage until purged.
+- **Scoped sharing.** Direct grants can override inherited folder access. Owners can issue public or collaborator-only links with expiration, password protection, and download controls.
 - **Recoverable processing.** A transactional outbox records committed uploads for the BullMQ worker in Phase 7. Worker jobs will generate thumbnails, verify checksums, and clean up abandoned data.
 
 ## Target architecture
@@ -76,7 +77,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [x] Phase 3. Folder hierarchy, file metadata, search, and activity
 - [x] Phase 4. Resumable multipart uploads
 - [x] Phase 5. Immutable versions, downloads, and previews
-- [ ] Phase 6. Sharing, permissions, and quota breakdown
+- [x] Phase 6. Sharing, permissions, and quota breakdown
 - [ ] Phase 7. Background processing and garbage collection
 - [ ] Phase 8. Dashboard, drive views, and responsive UI
 - [ ] Phase 9. Upload manager, version history, previews, and sharing interfaces
@@ -98,3 +99,4 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [ADR 006 · BullMQ worker topology](docs/adr/006-bullmq-worker-topology.md)
 - [ADR 007 · SQL migrations and typed queries](docs/adr/007-sql-migrations-and-typed-queries.md)
 - [ADR 008 · Fastify on Bun](docs/adr/008-fastify-on-bun.md)
+- [ADR 009 · Inherited permissions and share links](docs/adr/009-inherited-sharing-and-link-capabilities.md)

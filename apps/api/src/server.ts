@@ -1,10 +1,11 @@
-import { createDatabase, createDriveRepository, createUploadRepository, createUserRepository, createVersionRepository } from "@cloudvault/db";
+import { createDatabase, createDriveRepository, createQuotaRepository, createSharingRepository, createUploadRepository, createUserRepository, createVersionRepository } from "@cloudvault/db";
 import { createMultipartStorage, createStorageClients, createVersionStorage, readStorageConfig } from "@cloudvault/storage";
 import { RedisClient } from "bun";
 import { createApi } from "./app";
 import { readApiConfig } from "./config";
 import { createPasswordService } from "./passwords";
 import { createRedisAuthStore } from "./security-store";
+import { createShareService } from "./share-service";
 import { createUploadProgress } from "./upload-progress";
 import { createUploadService } from "./upload-service";
 import { createVersionService } from "./version-service";
@@ -31,9 +32,10 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
   const multipart = createMultipartStorage(storage);
   const progress = createUploadProgress(redisCommands);
   const uploads = createUploadService(createUploadRepository(database), multipart, progress, config.uploads);
+  const versionStorage = createVersionStorage(storage);
   const versions = createVersionService({
     versions: createVersionRepository(database), restores: createUploadRepository(database, "restore"),
-    storage: createVersionStorage(storage), multipart, progress, settings: { ...config.uploads, ...config.versions },
+    storage: versionStorage, multipart, progress, settings: { ...config.uploads, ...config.versions },
   });
   const closeDependencies = async () => {
     storage.client.destroy();
@@ -65,6 +67,8 @@ async function start(maintenance: "uploads" | "versions" | undefined) {
     drive: createDriveRepository(database),
     uploads,
     versions,
+    shares: createShareService(createSharingRepository(database), versionStorage, passwords, config.versions.readUrlSeconds),
+    quota: createQuotaRepository(database),
     authStore: createRedisAuthStore(redisCommands, config.auth.sessionTtlSeconds),
     passwords,
     checkPostgres: async () => database`SELECT 1 FROM users LIMIT 0`,

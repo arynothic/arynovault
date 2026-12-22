@@ -1,5 +1,6 @@
 import type { FileVersion, VersionHistory, VersionListQuery } from "@cloudvault/shared";
 import type { Database } from "../database";
+import { requireDriveAccess } from "../drive/access";
 import { DriveError } from "../drive/cursor";
 import { requireItem, type DriveSql } from "../drive/items";
 import { appendDriveActivity, lockDriveOwner } from "../drive/mutations";
@@ -51,7 +52,7 @@ function versionColumns(sql: DriveSql) {
   `;
 }
 
-async function requireVersion(sql: DriveSql, ownerId: string, fileId: string, versionId?: string): Promise<VersionRow> {
+export async function requireVersion(sql: DriveSql, ownerId: string, fileId: string, versionId?: string): Promise<VersionRow> {
   const [version] = await sql<VersionRow[]>`
     SELECT ${versionColumns(sql)} FROM file_versions v
     JOIN drive_items d ON d.owner_id = v.owner_id AND d.id = v.file_id
@@ -69,14 +70,16 @@ function deletionColumns(sql: DriveSql) {
 
 export function createVersionRepository(database: Database) {
   return {
-    get(ownerId: string, fileId: string, versionId?: string) {
+    get(actorId: string, fileId: string, versionId?: string, required: "viewer" | "editor" = "viewer") {
       return database.begin("isolation level repeatable read read only", async (sql) => {
+        const { ownerId } = await requireDriveAccess(sql, actorId, fileId, required);
         const file = await requireFile(sql, ownerId, fileId);
         return { name: file.name, version: await requireVersion(sql, ownerId, fileId, versionId) };
       });
     },
-    list(ownerId: string, fileId: string, { limit, before }: VersionListQuery): Promise<VersionHistory> {
+    list(actorId: string, fileId: string, { limit, before }: VersionListQuery): Promise<VersionHistory> {
       return database.begin("isolation level repeatable read read only", async (sql) => {
+        const { ownerId } = await requireDriveAccess(sql, actorId, fileId);
         await requireFile(sql, ownerId, fileId);
         const [totals] = await sql<{ currentVersionId: string | null; currentBytes: string; historyBytes: string }[]>`
           SELECT d.current_version_id AS "currentVersionId",
@@ -103,6 +106,7 @@ export function createVersionRepository(database: Database) {
     /** Hide an old version and settle its bytes before asynchronously retryable object cleanup. */
     delete(ownerId: string, fileId: string, versionId: string): Promise<VersionDeletion> {
       return database.begin(async (sql) => {
+        await requireDriveAccess(sql, ownerId, fileId, "owner");
         await lockDriveOwner(sql, ownerId);
         const file = await requireFile(sql, ownerId, fileId);
         const [previous] = await sql<VersionDeletion[]>`

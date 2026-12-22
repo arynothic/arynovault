@@ -1,9 +1,11 @@
-import type { DriveRepository } from "@cloudvault/db";
+import type { DriveRepository, QuotaRepository } from "@cloudvault/db";
 import cors from "@fastify/cors";
 import Fastify, { LogController } from "fastify";
 import { createSessionGuard, registerAuthRoutes, type AuthDependencies } from "./auth";
 import type { ApiConfig } from "./config";
 import { registerDriveRoutes } from "./drive";
+import { registerShareRoutes } from "./share-routes";
+import type { ShareService } from "./share-service";
 import { registerUploadRoutes } from "./upload-routes";
 import type { UploadService } from "./upload-service";
 import { ApiError, dependencyUnavailable, sendError, withDependencyDeadline } from "./errors";
@@ -15,6 +17,8 @@ interface ApiDependencies extends AuthDependencies {
   drive?: DriveRepository;
   uploads?: UploadService;
   versions?: VersionService;
+  shares?: ShareService;
+  quota?: QuotaRepository;
   checkPostgres(): Promise<unknown>;
   checkRedis(): Promise<unknown>;
 }
@@ -93,5 +97,10 @@ export function createApi(config: ApiConfig, dependencies: ApiDependencies) {
   if (dependencies.drive) registerDriveRoutes(app, dependencies.drive, session.requireUser);
   if (dependencies.uploads) registerUploadRoutes(app, dependencies.uploads, session.requireUser, dependencies.authStore, config.uploads.initLimit);
   if (dependencies.versions) registerVersionRoutes(app, dependencies.versions, session.requireUser);
+  if (dependencies.shares) {
+    registerShareRoutes(app, dependencies.shares, session.requireUser, session.currentUser, dependencies.authStore);
+  }
+  const quota = dependencies.quota;
+  if (quota) app.get("/api/v1/quota", async (request) => quota.get((await session.requireUser(request)).id));
   return app;
 }

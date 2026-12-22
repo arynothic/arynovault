@@ -9,6 +9,7 @@ export interface ReadObjectOptions {
   disposition: string;
   expiresIn: number;
   range?: string;
+  signingDate?: Date;
 }
 
 export interface CopyVersionSource {
@@ -22,11 +23,15 @@ function sourcePath(bucket: string, key: string) {
 
 export function createVersionStorage({ client, presigningClient, bucket }: ReturnType<typeof createStorageClients>) {
   return {
-    signRead({ key, contentType, disposition, expiresIn, range }: ReadObjectOptions) {
+    signRead({ key, contentType, disposition, expiresIn, range, signingDate }: ReadObjectOptions) {
       return getSignedUrl(presigningClient, new GetObjectCommand({
         Bucket: bucket, Key: key, Range: range, ResponseContentType: contentType,
         ResponseContentDisposition: disposition, ResponseCacheControl: "private, no-store",
-      }), { expiresIn, ...(range === undefined ? {} : { signableHeaders: new Set(["range"]) }) });
+      }), {
+        expiresIn,
+        ...(range === undefined ? {} : { signableHeaders: new Set(["range"]) }),
+        ...(signingDate === undefined ? {} : { signingDate }),
+      });
     },
     async copy(source: CopyVersionSource, key: string, versionId: string): Promise<void> {
       await client.send(new CopyObjectCommand({

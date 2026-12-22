@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system. Phase 5 adds version history, provider-side restores, authorized downloads, and previews on top of the upload-based publication model. Each domain phase adds its implemented contracts and verification results here.
+This document describes the target system and the pieces built through Phase 6. The API implements identity, drive metadata, resumable uploads, immutable versions, collaborator access, share links, and storage usage.
 
 ```mermaid
 flowchart TD
@@ -60,11 +60,39 @@ sequenceDiagram
     API-->>Browser: User metadata
 ```
 
-The storage API applies a central permission evaluator to resource operations. For a registered collaborator, the closest applicable grant wins, including a direct grant on the item. The owner retains full access. Viewers read metadata and allowed content. Editors can modify authorized content and owners manage ACLs, shares, and permanent deletion. Link credentials grant only their explicit view or download scope and do not grant membership. Every link redemption checks expiration and revocation before issuing any short-lived read URL.
+## Sharing and permission resolution
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API
+    participant Redis
+    participant PG as PostgreSQL
+    participant S3 as S3 or MinIO
+    alt Account access through drive routes
+        Client->>API: Request item, mutation, or version with session cookie
+        API->>Redis: Resolve authenticated user
+        API->>PG: Find owner or nearest direct or inherited grant
+        PG-->>API: Effective role and visible breadcrumb root
+        API->>PG: Apply scoped read or recheck editor grant under owner lock
+    else Public or private link
+        Client->>API: Redeem token and optional password
+        API->>Redis: Apply redemption and password limits
+        API->>PG: Load active link by token digest
+        API->>API: Verify optional Argon2id password
+        API->>PG: Recheck active link, private membership, subtree, version and scope
+        API-->>Client: Scoped metadata or short-lived read URL
+        opt Read URL issued
+            Client->>S3: GET authorized bytes or derivative
+        end
+    end
+```
+
+The closest grant sets the collaborator role. The furthest grant sets the breadcrumb root. The owner retains full control. ACL and topology writes use the same owner row lock, so publication can recheck current access after a long transfer. Links grant a separate read capability. Each redemption rechecks expiry, revocation, subtree containment, and the requested version. A revoked link stops subsequent redemptions. Any S3 URL issued before revocation keeps its own short expiry. [Sharing API](api.md#sharing) · [ADR 009](adr/009-inherited-sharing-and-link-capabilities.md)
 
 ## Drive hierarchy
 
-The API authenticates requests through the Redis session and scopes drive operations by the PostgreSQL user ID. PostgreSQL stores file and folder metadata in one adjacency list. Breadcrumb and visibility queries follow owner-scoped parent links. The drive locks the owner row before validating destination ancestry. Two concurrent requests moving separate folders therefore evaluate the cycle check in transaction order.
+The API authenticates requests through the Redis session and resolves drive ownership and grants in PostgreSQL. PostgreSQL stores files and folders in one adjacency list. Breadcrumb and visibility queries follow owner-scoped parent links. The drive locks the owner row before validating destination ancestry. Two concurrent requests moving separate folders therefore evaluate the cycle check in transaction order.
 
 Drive queries page by a requested sort value plus UUID. Folder reads use parent-local indexes, and filename search uses a trigram index. Live views exclude rows in Trash and rows beneath trashed ancestors. Mutations insert activity in the same transaction as the change, so the activity feed reflects committed state. [Hierarchy decision](adr/004-folder-hierarchy-model.md) · [Drive API](api.md#drive-items-and-folders)
 
@@ -81,7 +109,7 @@ sequenceDiagram
 
     Browser->>API: Init with request UUID and expected size
     API->>Redis: Check initialization rate
-    API->>PG: Lock owner, reserve quota, insert session
+    API->>PG: Authorize editor, lock billed owner and reserve quota
     API->>S3: Find or create multipart upload at immutable key
     API->>PG: Save provider upload ID
     Browser->>API: Presign a one-based part
@@ -96,7 +124,7 @@ sequenceDiagram
     Browser->>API: Complete after all ranges arrive
     API->>PG: Mark session completing
     API->>S3: Complete sorted parts and HEAD the unique object
-    API->>PG: Publish version, settle quota, append audit and outbox
+    API->>PG: Recheck uploader access, publish version, settle quota and append audit and outbox
     API-->>Browser: Stable file and version IDs
     PG-->>Worker: Durable outbox for verification and media jobs
 ```
@@ -117,6 +145,8 @@ sequenceDiagram
 ```
 
 PostgreSQL stores the upload state and reservation before a control-plane call. A session-level PostgreSQL advisory lock serializes provider control for the same upload across API replicas. The API pins its connection during the operation and holds row locks only during its short SQL transactions. When completion succeeds, the final transaction updates metadata, charges bytes, inserts activity, and creates one durable outbox entry. A concurrent request that cannot take the upload lock gets a retryable response.
+
+The billed owner and the initiating actor can differ. The owner's quota lock serializes uploads from both the owner and collaborators. A unique actor and request UUID pair prevents a replay from claiming a second reservation in another drive. The quota read uses a single database snapshot for counters and version aggregates.
 
 Redis progress can expire or disappear. The default resume request queries the provider, verifies part lengths, and writes the resulting snapshot to PostgreSQL and Redis. The display polling option reads the cached or durable snapshot. An ETag identifies a storage part. The worker will compare a streamed SHA-256 digest with the optional expected digest.
 
@@ -159,7 +189,9 @@ Database version deletion removes an old version from the history and frees its 
 | S3 abort fails or races with completion | Preserve the aborting state and reservation until the provider confirms cleanup. The same cancel request or a later reaper pass can retry. |
 | Restore copy response is lost | Retry the restore request UUID. HEAD verifies a completed destination, and multipart copies resume from the provider’s part list. |
 | Historical version object cleanup fails | The version remains outside history, and the durable deletion record keeps its object keys available for retry. |
+| A collaborator loses editor access mid-upload | Publication rechecks current authorization. The billed owner can abort the reservation, and expiry cleanup can reclaim abandoned state. |
+| A link is revoked while a client holds a signed URL | New redemptions fail. The URL expires according to the expiry signed by S3. |
 | Worker process stops mid-job | Retry with bounded concurrency and backoff. Use idempotent job outputs and record durable processing state. |
 | Queue publish interrupted after database commit | Re-dispatch the committed outbox event. Consumers handle duplicate delivery. |
 
-The [architecture decisions](../README.md#documentation) define the trade-offs. Sharing and garbage collection sequence diagrams will accompany their implementation phases.
+The [architecture decisions](../README.md#documentation) define the trade-offs. The garbage collection sequence will accompany the worker implementation in Phase 7.

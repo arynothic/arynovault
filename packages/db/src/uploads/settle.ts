@@ -1,10 +1,19 @@
 import type { UploadResult } from "@cloudvault/shared";
+import { requireDriveAccess } from "../drive/access";
 import { DriveError } from "../drive/cursor";
 import { requireFolder, requireItem, type DriveSql } from "../drive/items";
 import { appendDriveActivity, lockDriveOwner } from "../drive/mutations";
 import { UploadError, type UploadRow } from "./model";
 
-export async function validateUploadTarget(sql: DriveSql, session: Pick<UploadRow, "ownerId" | "existingFileId" | "parentId">) {
+export async function validateUploadTarget(sql: DriveSql, session: Pick<UploadRow, "ownerId" | "actorId" | "existingFileId" | "parentId">) {
+  const target = session.existingFileId ?? session.parentId;
+  if (target === null && session.actorId !== session.ownerId) {
+    throw new DriveError("FORBIDDEN", "This upload requires a writable target.");
+  }
+  if (target !== null) {
+    const access = await requireDriveAccess(sql, session.actorId, target, "editor");
+    if (access.ownerId !== session.ownerId) throw new DriveError("NOT_FOUND", "This upload target could not be found.");
+  }
   if (session.existingFileId === null) {
     await requireFolder(sql, session.ownerId, session.parentId);
     return;
@@ -52,7 +61,7 @@ export async function publishUpload(sql: DriveSql, session: UploadRow, etag: str
     INSERT INTO file_versions (id, owner_id, file_id, version_number, object_key, size_bytes, mime_type, etag, expected_sha256, uploader_id, change_note, restored_from_version_id)
     SELECT ${session.id}, ${session.ownerId}, ${fileId}, COALESCE(MAX(version_number), 0) + 1,
       ${session.objectKey}, ${session.expectedSize}, ${session.mimeType}, ${etag},
-      ${session.sha256}, ${session.ownerId}, ${session.changeNote}, ${session.restoreSourceId}
+      ${session.sha256}, ${session.actorId}, ${session.changeNote}, ${session.restoreSourceId}
     FROM file_versions WHERE file_id = ${fileId}
     RETURNING version_number AS "versionNumber"
   `;
@@ -73,7 +82,7 @@ export async function publishUpload(sql: DriveSql, session: UploadRow, etag: str
       finished_at = clock_timestamp()
     WHERE id = ${session.id} AND owner_id = ${session.ownerId}
   `;
-  await appendDriveActivity(sql, session.ownerId, session.ownerId, { id: fileId, name },
+  await appendDriveActivity(sql, session.ownerId, session.actorId, { id: fileId, name },
     session.restoreSourceId !== null ? "version_restored"
       : session.existingFileId === null ? "file_uploaded" : "version_uploaded",
     { versionId: session.id, versionNumber, ...(session.restoreSourceId === null ? {} : { sourceVersionId: session.restoreSourceId }) });

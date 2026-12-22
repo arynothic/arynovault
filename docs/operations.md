@@ -73,7 +73,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `AUTH_RATE_WINDOW_SECONDS` | Fixed window for auth failures and successes. Defaults to 60 seconds. |
 | `AUTH_LOGIN_IP_LIMIT`, `AUTH_LOGIN_EMAIL_LIMIT` | Login attempts per connection address and per address plus normalized email. Defaults are 20 and 5. |
 | `AUTH_REGISTER_IP_LIMIT` | Registration attempts per address. Defaults to 5. |
-| `AUTH_MAX_PASSWORD_OPERATIONS` | Concurrent Argon2id operations per API process. Defaults to 4. |
+| `AUTH_MAX_PASSWORD_OPERATIONS` | Concurrent Argon2id operations per API process across authentication and password-protected links. Defaults to 4. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Initialize the Compose database. The first two default to `cloudvault`. Provide the password locally. |
 | `POSTGRES_PORT`, `DATABASE_URL` | Host binding and database connection for migrations and checks. The default port is `5432`. |
 | `REDIS_PORT`, `REDIS_URL` | Host binding and Redis connection. The default port is `6379`. |
@@ -86,7 +86,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota in bytes, used by registration and the demo seed. Defaults to 1 GiB. |
 | `UPLOAD_MAX_FILE_BYTES` | Enforced upload size ceiling. The template sets 1 GiB. |
 | `UPLOAD_TTL_SECONDS`, `UPLOAD_PRESIGN_SECONDS`, `UPLOAD_MAX_ACTIVE`, `UPLOAD_INIT_LIMIT` | See [multipart upload operations](#multipart-upload-operations). |
-| `VERSION_READ_URL_SECONDS` | Signed version read URL lifetime. Defaults to 60 seconds with a 300-second maximum. |
+| `VERSION_READ_URL_SECONDS` | Maximum signed read URL lifetime for version and share reads. Defaults to 60 seconds with a 300-second maximum. |
 | `DEMO_PASSWORD` | Local seed password, required only when running the seed. |
 
 ## Testing and troubleshooting
@@ -97,7 +97,7 @@ bun run check
 bun run test:integration
 ```
 
-The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, PostgreSQL drive mutations and concurrent folder moves, Redis primitives, signed requests against the private MinIO bucket, and the full multipart interruption and recovery scenario. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
+The integration command exercises migrations, auth, concurrent folder moves, Redis primitives, signed MinIO requests, interrupted multipart uploads, version restores, inherited permissions, link redemption and revocation, and concurrent reservations against one drive. Start and initialize Compose first. The suite creates isolated database schemas and object keys and cleans them up when it finishes.
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.
@@ -107,7 +107,7 @@ The integration command exercises PostgreSQL migrations and constraints in tempo
 
 ## Multipart upload operations
 
-`UPLOAD_MAX_FILE_BYTES` defaults to 1 GiB and is capped at 5 TiB for S3-compatible deployments. `UPLOAD_TTL_SECONDS` defaults to 86,400 seconds. `UPLOAD_PRESIGN_SECONDS` defaults to 300 seconds and a URL expires no later than the session. `UPLOAD_MAX_ACTIVE` defaults to 32 live reservations per owner. `UPLOAD_INIT_LIMIT` defaults to 30 initialization requests per owner per minute. Apply the upload migration before starting the API.
+`UPLOAD_MAX_FILE_BYTES` defaults to 1 GiB and is capped at 5 TiB for S3-compatible deployments. `UPLOAD_TTL_SECONDS` defaults to 86,400 seconds. `UPLOAD_PRESIGN_SECONDS` defaults to 300 seconds and a URL expires no later than the session. `UPLOAD_MAX_ACTIVE` defaults to 32 live reservations per billed owner. `UPLOAD_INIT_LIMIT` defaults to 30 initialization requests per signed-in actor per minute. Apply the upload migration before starting the API.
 
 The storage identity needs bucket-level multipart listing and object-level create, complete, list-parts, abort, read metadata, and delete access for CloudVault’s object prefix. AWS uses `s3:ListBucketMultipartUploads` for recovery by key and `s3:ListMultipartUploadParts` for part enumeration. Allow the service to distinguish an absent object from a denied metadata request. AWS returns 404 for a missing object when the identity has `s3:ListBucket`. Conditional writes protect existing objects on the same key. If bucket versioning is enabled, grant `s3:DeleteObjectVersion` for unpublished object cleanup. [AWS multipart permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuAndPermissions.html) · [HEAD response behavior](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)
 
@@ -120,3 +120,9 @@ A repeated init with the same UUID can adopt a multipart upload created before a
 Apply the version migration before deploying the API. Version restores require source read permission and write access to the new object key. Large copies also require the multipart permissions listed above. Copies are server-side, and the API sees only metadata. Keep the browser-facing S3 origin available for direct downloads and byte-range reads. Use a separate HTTPS storage origin for production previews. The browser can use the text-preview range supplied in the preview response. [AWS S3 copy operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html) · [AWS S3 GET ranges](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
 Run `bun run versions:maintain` to retry pending historical object cleanup and expire abandoned restore reservations. The command reports failed record IDs for later retry. The API attempts the provider purge during historical version deletion and returns the pending status if that attempt fails.
+
+## Sharing operations
+
+Run `bun run db:migrate` before deploying the Phase 6 API. The migration backfills upload actors and moves owner favorites into a per-user table. Stop older API processes before applying it because they read the former `starred_at` column. The bucket stays private for both public and private links. Public links redeem through the API, which signs only the scoped read for the requested object or derivative.
+
+The Redis limiter uses a 60-second window. The caps are 30 exact-email lookups, 20 link creations, 60 share listings, and 60 link revocations per actor. Redemption allows 60 requests per connection IP and 8 password attempts per IP and token. Set `API_TRUSTED_PROXIES` to your ingress addresses when forwarding client IPs. A revoked link is unavailable on its next redemption. Previously issued storage URLs expire within `VERSION_READ_URL_SECONDS` and any earlier share deadline. [AWS presigned URL lifetime](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)

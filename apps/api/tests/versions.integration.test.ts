@@ -7,9 +7,11 @@ import { createMultipartStorage, createStorageClients, createVersionStorage, rea
 import { RedisClient } from "bun";
 import { expect, test } from "bun:test";
 import { migrate } from "../../../packages/db/src/migrate";
+import { createRedisAuthStore } from "../src/security-store";
 import { createUploadProgress } from "../src/upload-progress";
 import { createUploadService } from "../src/upload-service";
 import { createVersionService } from "../src/version-service";
+import { verifySharing } from "./sharing-scenarios";
 import type { UploadFixture } from "./uploads.integration.test";
 
 export interface VersionFixture extends UploadFixture {
@@ -116,7 +118,7 @@ export async function verifyVersionLifecycle(database: Database, fixture: Versio
   expect(balance).toEqual({ used: BigInt(firstBytes.length * 2), reserved: 0n });
 }
 
-test.skipIf(process.env.CLOUDVAULT_INTEGRATION !== "1")("historical reads, restore, and purge work with real PostgreSQL and MinIO", async () => {
+test.skipIf(process.env.CLOUDVAULT_INTEGRATION !== "1")("versions, access controls, share links and quota work with real PostgreSQL, Redis and MinIO", async () => {
   const connection = databaseUrl(process.env.DATABASE_URL);
   const schema = `cloudvault_versions_test_${crypto.randomUUID().replaceAll("-", "")}`;
   const admin = createDatabase(connection.href);
@@ -131,7 +133,7 @@ test.skipIf(process.env.CLOUDVAULT_INTEGRATION !== "1")("historical reads, resto
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`;
     await migrate(database);
-    await verifyVersionLifecycle(database, {
+    const fixture: VersionFixture = {
       storage, versions, progress,
       async transfer(url, bytes) {
         const response = await fetch(url, { method: "PUT", body: bytes });
@@ -151,7 +153,9 @@ test.skipIf(process.env.CLOUDVAULT_INTEGRATION !== "1")("historical reads, resto
         const response = await fetch(url, { headers: { Range: range } });
         return { status: response.status, size: (await response.arrayBuffer()).byteLength };
       },
-    });
+    };
+    await verifyVersionLifecycle(database, fixture);
+    await verifySharing(database, fixture, createRedisAuthStore(redis, 60));
   } finally {
     try {
       const rows = await database<{ id: string; key: string }[]>`SELECT id, object_key AS key FROM upload_sessions`;

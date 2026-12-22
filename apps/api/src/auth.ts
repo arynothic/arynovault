@@ -37,6 +37,12 @@ export function createSessionGuard(config: ApiConfig, { users, authStore }: Pick
     }));
   }
 
+  async function currentUser(request: FastifyRequest): Promise<User | undefined> {
+    const session = token(request);
+    const id = session ? await authStore.getSession(session) : null;
+    return id ? users.findById(id) : undefined;
+  }
+
   return {
     async login(request: FastifyRequest, reply: FastifyReply, userId: string) {
       const session = newSessionToken();
@@ -48,10 +54,9 @@ export function createSessionGuard(config: ApiConfig, { users, authStore }: Pick
       if (session) await authStore.revokeSession(session);
       setCookie(reply, "", 0);
     },
+    currentUser,
     async requireUser(request: FastifyRequest): Promise<User> {
-      const session = token(request);
-      const id = session ? await authStore.getSession(session) : null;
-      const user = id ? await users.findById(id) : undefined;
+      const user = await currentUser(request);
       if (!user) throw new ApiError(401, "UNAUTHENTICATED", "Sign in to continue.");
       return user;
     },

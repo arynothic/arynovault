@@ -120,7 +120,7 @@ export function createVersionService({ versions, restores, storage, multipart, p
         }
       }
 
-      const { name, version: source } = await versions.get(ownerId, fileId, sourceId);
+      const { name, version: source } = await versions.get(ownerId, fileId, sourceId, "editor");
       if (!reserved) {
         const id = crypto.randomUUID();
         const size = Number(source.sizeBytes);
@@ -129,7 +129,7 @@ export function createVersionService({ versions, restores, storage, multipart, p
           requestId, name, size, mimeType: source.mimeType, parentId: null, fileId,
           ...(sha256 === null ? {} : { sha256 }),
         }, {
-          id, objectKey: versionObjectKey(ownerId, id), fingerprint, ...restorePlan(size),
+          id, objectKey: (billedOwner) => versionObjectKey(billedOwner, id), fingerprint, ...restorePlan(size),
           maxActive: settings.maxActive, ttlSeconds: settings.ttlSeconds, restoreSourceId: source.id,
         });
       }

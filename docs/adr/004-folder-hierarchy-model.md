@@ -1,6 +1,6 @@
 # 004 · Folder hierarchy
 
-**Status** · Accepted for Phases 1 and 3.
+**Status** · Accepted for Phases 1, 3, and 6.
 
 ## Context
 
@@ -14,4 +14,4 @@ Lock the owner row before topology mutations and check the destination’s type,
 
 ## Consequences
 
-Moves update a single parent link and leave object keys intact. The owner lock gives competing moves a reliable transaction order and can be shared by later quota and upload transactions. Ancestor checks take work proportional to depth. A materialized path would make subtree queries faster at the cost of subtree path rewrites and added coordination during moves. Measure recursive traversal on representative deep and broad trees before introducing a derived path index.
+Moves update a single parent link and leave object keys intact. The owner lock orders moves, ACL writes, quota reservations, and upload publication. Ancestor checks take work proportional to depth. Global shared views traverse reachable subtrees with deduplication. A materialized path would make subtree queries faster at the cost of subtree path rewrites and added coordination during moves. Measure recursive traversal on representative deep and broad trees before introducing a derived path index.

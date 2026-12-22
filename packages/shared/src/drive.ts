@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DriveRole } from "./sharing";
 
 export const itemIdSchema = z.uuid().toLowerCase();
 export const itemKinds = ["folder", "file"] as const;
@@ -39,7 +40,7 @@ const sortingSchema = drivePageSchema.extend({
 });
 
 export const driveListSchema = sortingSchema.extend({
-  view: z.enum(["folder", "recent", "starred", "trash"]).default("folder"),
+  view: z.enum(["folder", "recent", "starred", "shared", "trash"]).default("folder"),
   parentId: itemIdSchema.optional(),
 }).refine(({ view, parentId }) => view === "folder" || parentId === undefined,
   "Use parentId with the folder view.");
@@ -51,6 +52,8 @@ export const driveSearchSchema = sortingSchema.extend({
 export interface DriveItem {
   id: string;
   parentId: string | null;
+  ownerId: string;
+  permission: DriveRole;
   name: string;
   kind: (typeof itemKinds)[number];
   type: (typeof driveCategories)[number];
@@ -67,6 +70,7 @@ export type Breadcrumb = Pick<DriveItem, "id" | "name" | "kind">;
 export const driveActions = [
   "folder_created", "item_renamed", "item_moved", "item_starred", "item_unstarred",
   "item_trashed", "item_restored", "folder_copied", "folder_purged", "file_uploaded", "version_uploaded", "version_restored", "version_deleted",
+  "collaborator_added", "collaborator_changed", "collaborator_removed", "share_link_created", "share_link_revoked",
 ] as const;
 
 export interface ActivityEvent {

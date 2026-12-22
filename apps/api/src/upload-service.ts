@@ -102,7 +102,7 @@ export function createUploadService(
         request.name, request.mimeType, request.size, request.parentId, request.fileId, request.sha256, request.changeNote,
       ])).digest("hex");
       const reserved = await repository.reserve(ownerId, request, {
-        ...multipartPlan(request.size), id, fingerprint, objectKey: versionObjectKey(ownerId, id),
+        ...multipartPlan(request.size), id, fingerprint, objectKey: (billedOwner) => versionObjectKey(billedOwner, id),
         ttlSeconds: settings.ttlSeconds, maxActive: settings.maxActive,
       });
       if (reserved.state !== "initializing") return present(reserved, await repository.verifiedParts(reserved.id));

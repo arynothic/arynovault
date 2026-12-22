@@ -43,7 +43,7 @@ const uploadStatuses: Partial<Record<UploadError["code"], number>> = {
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof DriveError) {
-    const status = error.code === "NOT_FOUND" ? 404 : error.code === "INVALID_CURSOR" ? 400 : 409;
+    const status = error.code === "NOT_FOUND" ? 404 : error.code === "FORBIDDEN" ? 403 : error.code === "INVALID_CURSOR" ? 400 : 409;
     return new ApiError(status, error.code, error.message);
   }
 

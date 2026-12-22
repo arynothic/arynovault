@@ -7,3 +7,6 @@ export {
   UploadError, type UploadRepository, type UploadRow,
 } from "./uploads";
 export { createVersionRepository, presentVersion, VersionError, type VersionDeletion, type VersionRepository, type VersionRow } from "./versions";
+export { createSharingRepository, type SharingRepository } from "./sharing";
+export { createQuotaRepository, type QuotaRepository } from "./quota";
+export { allowsDriveRole, requireDriveAccess, type DriveAccess } from "./drive/access";

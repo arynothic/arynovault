@@ -1,6 +1,7 @@
-import type { ActivityEvent, CopyFolderInput, CreateFolderInput, UpdateDriveItemInput } from "@cloudvault/shared";
+import type { ActivityEvent, CopyFolderInput, CreateFolderInput, DriveRole, UpdateDriveItemInput } from "@cloudvault/shared";
 import type { TransactionSql } from "postgres";
 import type { Database } from "../database";
+import { requireDriveAccess, type DriveAccess } from "./access";
 import { DriveError } from "./cursor";
 import { itemColumns, lineage, presentDriveItem, requireFolder, requireItem, type DriveRow, type DriveSql } from "./items";
 
@@ -21,21 +22,39 @@ export async function appendDriveActivity(
   `;
 }
 
-/** All topology and quota writers take this lock before reading or changing drive state. */
+/** Serialize drive writes without blocking the foreign-key checks that record collaborator identities. */
 export async function lockDriveOwner(sql: DriveSql, ownerId: string) {
   const [owner] = await sql<{ quotaBytes: bigint; usedBytes: bigint; reservedBytes: bigint }[]>`
     SELECT quota_bytes AS "quotaBytes", used_bytes AS "usedBytes", reserved_bytes AS "reservedBytes"
-    FROM users WHERE id = ${ownerId} FOR UPDATE
+    FROM users WHERE id = ${ownerId} FOR NO KEY UPDATE
   `;
   if (!owner) throw new DriveError("NOT_FOUND", "This drive could not be found.");
   return owner;
 }
 
-async function withDriveLock<T>(database: Database, ownerId: string, operation: (sql: Tx) => Promise<T>) {
+async function withDriveLock<T>(
+  database: Database, actorId: string, targetId: string | null, required: DriveRole, live: boolean,
+  operation: (sql: Tx, access: DriveAccess) => Promise<T>,
+) {
   return database.begin(async (sql) => {
-    await lockDriveOwner(sql, ownerId);
-    return operation(sql);
+    const access = targetId === null
+      ? { ownerId: actorId, role: "owner" as const, rootId: null }
+      : await requireDriveAccess(sql, actorId, targetId, required, live);
+    await lockDriveOwner(sql, access.ownerId);
+    const current = targetId === null ? access : await requireDriveAccess(sql, actorId, targetId, required, live);
+    return operation(sql, current);
   });
+}
+
+async function requireDestination(sql: Tx, actorId: string, ownerId: string, parentId: string | null) {
+  if (parentId === null && actorId !== ownerId) {
+    throw new DriveError("FORBIDDEN", "A collaborator cannot move items to another drive's root.");
+  }
+  if (parentId !== null) {
+    const destination = await requireDriveAccess(sql, actorId, parentId, "editor");
+    if (destination.ownerId !== ownerId) throw new DriveError("FORBIDDEN", "Choose a folder in the same drive.");
+  }
+  await requireFolder(sql, ownerId, parentId);
 }
 
 function stored(row: DriveRow | undefined): DriveRow {
@@ -74,82 +93,89 @@ async function requireFolderTree(sql: Tx, ownerId: string, item: DriveRow, live:
 
 export function createDriveMutations(database: Database) {
   return {
-    createFolder(ownerId: string, { name, parentId }: CreateFolderInput) {
-      return withDriveLock(database, ownerId, async (sql) => {
+    createFolder(actorId: string, { name, parentId }: CreateFolderInput) {
+      return withDriveLock(database, actorId, parentId, "editor", true, async (sql, { ownerId, role }) => {
         await requireFolder(sql, ownerId, parentId);
         const [row] = await sql<DriveRow[]>`
           INSERT INTO drive_items AS d (owner_id, parent_id, kind, name)
           VALUES (${ownerId}, ${parentId}, 'folder', ${name})
-          RETURNING ${itemColumns(sql)}
+          RETURNING ${itemColumns(sql, actorId)}
         `;
         const created = stored(row);
-        await appendDriveActivity(sql, ownerId, ownerId, created, "folder_created", { parentId });
-        return presentDriveItem(created);
+        await appendDriveActivity(sql, ownerId, actorId, created, "folder_created", { parentId });
+        return presentDriveItem(created, role);
       });
     },
-    update(ownerId: string, id: string, patch: UpdateDriveItemInput) {
-      return withDriveLock(database, ownerId, async (sql) => {
-        const previous = await requireItem(sql, ownerId, id);
+    update(actorId: string, id: string, patch: UpdateDriveItemInput) {
+      const required = patch.name === undefined && patch.parentId === undefined ? "viewer" : "editor";
+      return withDriveLock(database, actorId, id, required, true, async (sql, { ownerId, role, rootId }) => {
+        const previous = await requireItem(sql, ownerId, id, true, actorId);
         const parentId = patch.parentId === undefined ? previous.parentId : patch.parentId;
         const name = patch.name ?? previous.name;
         const starred = patch.starred ?? previous.starred;
         const moved = parentId !== previous.parentId;
 
-        if (!moved && name === previous.name && starred === previous.starred) return presentDriveItem(previous);
-        if (moved && parentId !== null) {
-          await requireFolder(sql, ownerId, parentId);
-          if ((await lineage(sql, ownerId, parentId)).some((ancestor) => ancestor.id === id)) {
+        if (!moved && name === previous.name && starred === previous.starred) return presentDriveItem(previous, role, rootId);
+        if (moved) {
+          if (actorId !== ownerId) await requireDestination(sql, actorId, ownerId, previous.parentId);
+          await requireDestination(sql, actorId, ownerId, parentId);
+          if (parentId !== null && (await lineage(sql, ownerId, parentId)).some((ancestor) => ancestor.id === id)) {
             throw new DriveError("MOVE_CYCLE", "Choose a destination outside this folder and its descendants.");
           }
         }
 
-        const [row] = await sql<DriveRow[]>`
-          UPDATE drive_items d SET name = ${name}, parent_id = ${parentId}, updated_at = now(),
-            starred_at = CASE WHEN ${starred} THEN COALESCE(d.starred_at, now()) ELSE NULL END
-          WHERE d.owner_id = ${ownerId} AND d.id = ${id}
-          RETURNING ${itemColumns(sql)}
-        `;
-        const updated = stored(row);
+        if (name !== previous.name || moved) {
+          await sql`
+            UPDATE drive_items SET name = ${name}, parent_id = ${parentId}, updated_at = clock_timestamp()
+            WHERE owner_id = ${ownerId} AND id = ${id}
+          `;
+        }
+        const updated = { id, name };
         if (name !== previous.name) {
-          await appendDriveActivity(sql, ownerId, ownerId, updated, "item_renamed", { previousName: previous.name });
+          await appendDriveActivity(sql, ownerId, actorId, updated, "item_renamed", { previousName: previous.name });
         }
         if (moved) {
-          await appendDriveActivity(sql, ownerId, ownerId, updated, "item_moved", { previousParentId: previous.parentId, parentId });
+          await appendDriveActivity(sql, ownerId, actorId, updated, "item_moved", { previousParentId: previous.parentId, parentId });
         }
         if (starred !== previous.starred) {
-          await appendDriveActivity(sql, ownerId, ownerId, updated, starred ? "item_starred" : "item_unstarred");
+          if (starred) await sql`INSERT INTO drive_stars (user_id, item_id) VALUES (${actorId}, ${id}) ON CONFLICT DO NOTHING`;
+          else await sql`DELETE FROM drive_stars WHERE user_id = ${actorId} AND item_id = ${id}`;
+          if (actorId === ownerId) {
+            await appendDriveActivity(sql, ownerId, actorId, updated, starred ? "item_starred" : "item_unstarred");
+          }
         }
-        return presentDriveItem(updated);
+        const current = await requireDriveAccess(sql, actorId, id);
+        return presentDriveItem(await requireItem(sql, ownerId, id, true, actorId), current.role, current.rootId);
       });
     },
-    trash(ownerId: string, id: string) {
-      return withDriveLock(database, ownerId, async (sql) => {
+    trash(actorId: string, id: string) {
+      return withDriveLock(database, actorId, id, "editor", false, async (sql, { ownerId }) => {
         const item = await requireItem(sql, ownerId, id, false);
         if (item.trashedAt !== null) return;
         await assertAncestorsVisible(sql, ownerId, id);
         await sql`UPDATE drive_items SET trashed_at = now(), updated_at = now() WHERE owner_id = ${ownerId} AND id = ${id}`;
-        await appendDriveActivity(sql, ownerId, ownerId, item, "item_trashed", { parentId: item.parentId });
+        await appendDriveActivity(sql, ownerId, actorId, item, "item_trashed", { parentId: item.parentId });
       });
     },
-    restore(ownerId: string, id: string) {
-      return withDriveLock(database, ownerId, async (sql) => {
-        const item = await requireItem(sql, ownerId, id, false);
+    restore(actorId: string, id: string) {
+      return withDriveLock(database, actorId, id, "editor", false, async (sql, { ownerId, role, rootId }) => {
+        const item = await requireItem(sql, ownerId, id, false, actorId);
         await assertAncestorsVisible(sql, ownerId, id);
-        if (item.trashedAt === null) return presentDriveItem(item);
+        if (item.trashedAt === null) return presentDriveItem(item, role, rootId);
         const [row] = await sql<DriveRow[]>`
           UPDATE drive_items d SET trashed_at = NULL, updated_at = now()
           WHERE d.owner_id = ${ownerId} AND d.id = ${id}
-          RETURNING ${itemColumns(sql)}
+          RETURNING ${itemColumns(sql, actorId)}
         `;
         const restored = stored(row);
-        await appendDriveActivity(sql, ownerId, ownerId, restored, "item_restored", { parentId: restored.parentId });
-        return presentDriveItem(restored);
+        await appendDriveActivity(sql, ownerId, actorId, restored, "item_restored", { parentId: restored.parentId });
+        return presentDriveItem(restored, role, rootId);
       });
     },
-    copyFolder(ownerId: string, id: string, { name, parentId }: CopyFolderInput) {
-      return withDriveLock(database, ownerId, async (sql) => {
+    copyFolder(actorId: string, id: string, { name, parentId }: CopyFolderInput) {
+      return withDriveLock(database, actorId, id, "editor", true, async (sql, { ownerId }) => {
         const source = await requireItem(sql, ownerId, id);
-        await requireFolder(sql, ownerId, parentId);
+        await requireDestination(sql, actorId, ownerId, parentId);
         await requireFolderTree(sql, ownerId, source, true);
 
         const copyId = crypto.randomUUID();
@@ -170,12 +196,12 @@ export function createDriveMutations(database: Database) {
           SELECT count(*)::integer AS count FROM inserted
         `;
         const copy = await requireItem(sql, ownerId, copyId);
-        await appendDriveActivity(sql, ownerId, ownerId, copy, "folder_copied", { sourceId: id, count: result?.count ?? 1 });
-        return presentDriveItem(copy);
+        await appendDriveActivity(sql, ownerId, actorId, copy, "folder_copied", { sourceId: id, count: result?.count ?? 1 });
+        return presentDriveItem(copy, (await requireDriveAccess(sql, actorId, copy.id)).role);
       });
     },
-    purgeFolder(ownerId: string, id: string) {
-      return withDriveLock(database, ownerId, async (sql) => {
+    purgeFolder(actorId: string, id: string) {
+      return withDriveLock(database, actorId, id, "owner", false, async (sql, { ownerId }) => {
         const folder = await requireItem(sql, ownerId, id, false);
         if (folder.trashedAt === null) throw new DriveError("ITEM_NOT_TRASHED", "Move the folder to Trash first.");
         await assertAncestorsVisible(sql, ownerId, id);
@@ -188,7 +214,7 @@ export function createDriveMutations(database: Database) {
           )
           SELECT count(*)::integer AS count FROM removed
         `;
-        await appendDriveActivity(sql, ownerId, ownerId, folder, "folder_purged", { count: result?.count ?? 1 });
+        await appendDriveActivity(sql, ownerId, actorId, folder, "folder_purged", { count: result?.count ?? 1 });
       });
     },
   };
