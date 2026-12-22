@@ -1,0 +1,86 @@
+# CloudVault
+
+CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
+
+**Phase 0** establishes the monorepo, local tooling, and architecture. The service and UI milestones below track implementation progress.
+
+## Engineering highlights
+
+- **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received, so reselecting a file after a refresh can resume at the first missing part.
+- **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the source version intact.
+- **Atomic quota enforcement.** The owner’s PostgreSQL row serializes reservations, completion, and reclamation. Trash and history count toward usage until purged.
+- **Recoverable processing.** A transactional outbox connects committed database changes to BullMQ. Retryable jobs produce thumbnails, verify checksums, and clean up abandoned data.
+
+## Target architecture
+
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Web["Next.js App Router"]
+    API["Hono API on Bun"]
+    DB[("PostgreSQL")]
+    Redis[("Redis")]
+    Blob[("MinIO or S3")]
+    Worker["BullMQ worker on Bun"]
+
+    Browser --> Web
+    Web -->|"Same-origin API ingress"| API
+    Browser <-->|"Presigned parts and reads"| Blob
+    API -->|"Metadata, quota, outbox"| DB
+    API -->|"Sessions and rate limits"| Redis
+    API -->|"Multipart control"| Blob
+    Worker <-->|"Queue and job schedules"| Redis
+    Worker -->|"Process and clean objects"| Blob
+    Worker -->|"Outbox and processing state"| DB
+```
+
+| Layer | Technology | Workspace |
+| --- | --- | --- |
+| Web | Next.js App Router, TypeScript, Tailwind CSS | [apps/web](apps/web/package.json) |
+| HTTP API | Bun, Hono, Zod | [apps/api](apps/api/package.json) |
+| Background jobs | Bun, BullMQ, Redis | [apps/worker](apps/worker/package.json) |
+| Shared contracts | TypeScript and Zod | [packages/shared](packages/shared/package.json) |
+| Data | PostgreSQL, SQL migrations, typed Postgres.js queries | [packages/db](packages/db/package.json) |
+| Object storage | AWS SDK for JavaScript v3, MinIO locally, S3 in production | [packages/storage](packages/storage/package.json) |
+| Tooling | Bun workspaces, TypeScript, ESLint, Bun test | [Root manifest](package.json) |
+
+## Quick start
+
+Install Bun 1.5+ and Node.js 22.13+ on the 22.x line or Node.js 24+. Run these commands from the repository root.
+
+```sh
+bun install --frozen-lockfile
+bun run check
+```
+
+Run `bun run lint`, `bun run typecheck`, or `bun test` individually while developing. The tests exercise the repository scaffold. Phase 1 adds the Docker Compose infrastructure quick start. Phase 10 adds the full-stack Compose workflow.
+
+Copy [.env.example](.env.example) to `.env` when configuring local services. It defines the expected web origin and API port, PostgreSQL and Redis connection settings, S3 endpoints and bucket settings, and byte limits for uploads and quotas. Credential fields are blank. The local demo account and its sign-in instructions will be documented with the authenticated seed flow.
+
+Screenshots will be added when the dashboard runs against real API data. The [dashboard design plan](docs/dashboard-design.md) describes the intended layout and interaction states.
+
+## Milestones
+
+- [x] Phase 0. Planning, workspace scaffold, and tooling
+- [ ] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
+- [ ] Phase 2. Authentication, security, and API core
+- [ ] Phase 3. Folder hierarchy, file metadata, search, and activity
+- [ ] Phase 4. Resumable multipart uploads
+- [ ] Phase 5. Immutable versions, downloads, and previews
+- [ ] Phase 6. Sharing, permissions, and quota breakdown
+- [ ] Phase 7. Background processing and garbage collection
+- [ ] Phase 8. Dashboard, drive views, and responsive UI
+- [ ] Phase 9. Upload manager, version history, previews, and sharing interfaces
+- [ ] Phase 10. Audit, performance, full-stack Compose, and end-to-end verification
+
+## Documentation
+
+- [Architecture plan](docs/architecture.md)
+- [Dashboard design plan](docs/dashboard-design.md)
+- [ADR 001 · Direct multipart uploads](docs/adr/001-direct-presigned-multipart-uploads.md)
+- [ADR 002 · Immutable versions and restores](docs/adr/002-immutable-version-object-keys-and-restore-strategy.md)
+- [ADR 003 · Quota reservation and locking](docs/adr/003-quota-reservation-and-locking.md)
+- [ADR 004 · Folder hierarchy](docs/adr/004-folder-hierarchy-model.md)
+- [ADR 005 · Redis and PostgreSQL responsibilities](docs/adr/005-redis-vs-postgresql-state-split.md)
+- [ADR 006 · BullMQ worker topology](docs/adr/006-bullmq-worker-topology.md)
+- [ADR 007 · SQL migrations and typed queries](docs/adr/007-sql-migrations-and-typed-queries.md)

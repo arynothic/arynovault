@@ -1,0 +1,5 @@
+{
+  "name": "@cloudvault/web",
+  "private": true,
+  "type": "module"
+}

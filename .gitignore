@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+/.aws/
+/.agents/
+/.codex/
+
+# Logs and local tooling output
+*.log
+playwright-report/
+test-results/
+.DS_Store
