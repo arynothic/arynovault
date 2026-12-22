@@ -15,7 +15,7 @@ Copy [.env.example](../.env.example) to `.env` and set these local values before
 
 - Choose a PostgreSQL password and set `DATABASE_URL` to `postgres://cloudvault:<url-encoded-password>@127.0.0.1:5432/cloudvault`. Match the configured database, user, and port.
 - Choose a MinIO root password of at least 8 characters. For local storage tests, set `AWS_ACCESS_KEY_ID` to the MinIO root user and `AWS_SECRET_ACCESS_KEY` to the MinIO root password.
-- Set `DEMO_PASSWORD` to a local password of at least 12 characters if you want demo metadata. Seeded login will be available with the authentication API in Phase 2.
+- Set `DEMO_PASSWORD` to a local password of at least 12 characters if you want demo metadata. The authentication API accepts the demo account after seeding.
 
 ```sh
 bun install --frozen-lockfile
@@ -23,9 +23,18 @@ docker compose up -d --build --wait postgres redis minio
 docker compose run --rm --build --no-deps minio-init
 bun run db:migrate
 bun run db:seed
+bun run dev:api
 ```
 
 Inspect running services with `docker compose ps`. Stop them with `docker compose down`, which retains the named data volumes.
+
+## Authentication runtime
+
+Run `bun run dev:api` from the repository root after applying the database migrations and starting Redis. The API binds to `127.0.0.1:3001` by default. Check `/health` for liveness and `/ready` for PostgreSQL and Redis availability. `bun run build:api` emits `apps/api/dist/server.js` for Bun with workspace dependencies installed. Run it with `bun apps/api/dist/server.js`.
+
+Serve the production UI and API through the same HTTPS ingress. Set `NODE_ENV=production` for Secure host-only session cookies. When using a reverse proxy, set `API_TRUSTED_PROXIES` to the ingress addresses or CIDRs and restrict direct access to the backend. The API treats the connection address as the client address by default. Set `API_ALLOWED_ORIGINS` only when overriding the `WEB_ORIGIN` default, and include every trusted browser origin.
+
+Auth counters use fixed windows with a first-attempt expiry. Registration and login limit attempts per connection address. Login also limits by address and normalized email. Redis creates or expires counters atomically, and the API returns `Retry-After` on rejection. A session has an absolute Redis TTL, and current-user requests leave that TTL intact. [Redis rate limit pattern](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter) · [Cookie configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies)
 
 ## Bucket and CORS
 
@@ -56,7 +65,15 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | Variable | Purpose |
 | --- | --- |
 | `WEB_ORIGIN` | Browser origin used for local MinIO CORS. Defaults to `http://localhost:3000`. |
-| `API_PORT` | Planned host API port. Defaults to `3001`. |
+| `NODE_ENV` | `production` enables HTTPS-only origins, Secure cookies, and HSTS. Defaults to `development`. |
+| `API_HOST`, `API_PORT` | API bind address and port. Defaults are `127.0.0.1` and `3001`. |
+| `API_LOG_LEVEL` | JSON log level. Defaults to `info`. |
+| `API_ALLOWED_ORIGINS`, `API_TRUSTED_PROXIES` | Optional comma-separated browser origins and trusted proxy IPs or CIDRs. The default origin is `WEB_ORIGIN` with no proxy trust. |
+| `AUTH_SESSION_TTL_SECONDS` | Absolute session lifetime and cookie age. Defaults to 28,800 seconds. |
+| `AUTH_RATE_WINDOW_SECONDS` | Fixed window for auth failures and successes. Defaults to 60 seconds. |
+| `AUTH_LOGIN_IP_LIMIT`, `AUTH_LOGIN_EMAIL_LIMIT` | Login attempts per connection address and per address plus normalized email. Defaults are 20 and 5. |
+| `AUTH_REGISTER_IP_LIMIT` | Registration attempts per address. Defaults to 5. |
+| `AUTH_MAX_PASSWORD_OPERATIONS` | Concurrent Argon2id operations per API process. Defaults to 4. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Initialize the Compose database. The first two default to `cloudvault`. Provide the password locally. |
 | `POSTGRES_PORT`, `DATABASE_URL` | Host binding and database connection for migrations and checks. The default port is `5432`. |
 | `REDIS_PORT`, `REDIS_URL` | Host binding and Redis connection. The default port is `6379`. |
@@ -66,7 +83,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | SDK credentials for local MinIO. Deployed AWS environments can leave them unset and use a workload role. |
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | Optional SDK origin and optional distinct browser origin. |
 | `S3_FORCE_PATH_STYLE` | Boolean override. Defaults to true with a custom endpoint or false with AWS regional endpoints. |
-| `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota in bytes, used by the demo seed. Defaults to 1 GiB. |
+| `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota in bytes, used by registration and the demo seed. Defaults to 1 GiB. |
 | `UPLOAD_MAX_FILE_BYTES` | Planned upload size ceiling. The template sets 1 GiB. |
 | `DEMO_PASSWORD` | Local seed password, required only when running the seed. |
 
@@ -78,7 +95,7 @@ bun run check
 bun run test:integration
 ```
 
-The integration command exercises PostgreSQL migrations and constraints in a temporary schema, Redis primitives, and signed requests against the private MinIO bucket. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
+The integration command exercises PostgreSQL migrations and constraints in temporary schemas, API authentication against PostgreSQL and Redis, Redis primitives, and signed requests against the private MinIO bucket. Start and initialize Compose first. It creates isolated records and objects and removes them when the tests finish.
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.

@@ -2,7 +2,7 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 1** adds local Compose infrastructure, PostgreSQL migrations, a demo seed, and the S3 client. The service and UI milestones below track implementation progress.
+**Phase 2** adds a Bun API with registration, login, Redis-backed sessions and rate limits, and health and readiness probes. The service and UI milestones below track implementation progress.
 
 ## Engineering highlights
 
@@ -17,7 +17,7 @@ CloudVault is a distributed file storage project with a Google Drive–inspired 
 flowchart LR
     Browser["Browser"]
     Web["Next.js App Router"]
-    API["Hono API on Bun"]
+    API["Fastify API on Bun"]
     DB[("PostgreSQL")]
     Redis[("Redis")]
     Blob[("MinIO or S3")]
@@ -37,7 +37,7 @@ flowchart LR
 | Layer | Technology | Workspace |
 | --- | --- | --- |
 | Web | Next.js App Router, TypeScript, Tailwind CSS | [apps/web](apps/web/package.json) |
-| HTTP API | Bun, Hono, Zod | [apps/api](apps/api/package.json) |
+| HTTP API | Bun, Fastify, Zod | [apps/api](apps/api/package.json) |
 | Background jobs | Bun, BullMQ, Redis | [apps/worker](apps/worker/package.json) |
 | Shared contracts | TypeScript and Zod | [packages/shared](packages/shared/package.json) |
 | Data | PostgreSQL, SQL migrations, typed Postgres.js queries | [packages/db](packages/db/package.json) |
@@ -61,9 +61,10 @@ docker compose run --rm --build --no-deps minio-init
 bun run db:migrate
 bun run db:seed
 bun run test:integration
+bun run dev:api
 ```
 
-The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. The auth screens arrive in later phases.
+The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough).
 
 Screenshots will be added when the dashboard runs against real API data. The [dashboard design plan](docs/dashboard-design.md) describes the intended layout and interaction states.
 
@@ -71,7 +72,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 
 - [x] Phase 0. Planning, workspace scaffold, and tooling
 - [x] Phase 1. Compose infrastructure, database migrations, seed, and S3 client
-- [ ] Phase 2. Authentication, security, and API core
+- [x] Phase 2. Authentication, security, and API core
 - [ ] Phase 3. Folder hierarchy, file metadata, search, and activity
 - [ ] Phase 4. Resumable multipart uploads
 - [ ] Phase 5. Immutable versions, downloads, and previews
@@ -84,6 +85,8 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 ## Documentation
 
 - [Architecture plan](docs/architecture.md)
+- [HTTP API](docs/api.md)
+- [Technology and module map](docs/tech-and-module-map.md)
 - [Database schema and migrations](docs/database.md)
 - [Local operations and S3 setup](docs/operations.md)
 - [Dashboard design plan](docs/dashboard-design.md)
@@ -94,3 +97,4 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [ADR 005 · Redis and PostgreSQL responsibilities](docs/adr/005-redis-vs-postgresql-state-split.md)
 - [ADR 006 · BullMQ worker topology](docs/adr/006-bullmq-worker-topology.md)
 - [ADR 007 · SQL migrations and typed queries](docs/adr/007-sql-migrations-and-typed-queries.md)
+- [ADR 008 · Fastify on Bun](docs/adr/008-fastify-on-bun.md)

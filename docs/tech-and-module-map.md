@@ -1,0 +1,39 @@
+# Technology and module map
+
+This map tracks the components implemented through Phase 2 and the boundaries established for later work.
+
+## Workspace packages
+
+| Workspace | What and why | Where |
+| --- | --- | --- |
+| `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) |
+| `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
+| `apps/worker` | Workspace reserved for the BullMQ background process. | [Manifest](../apps/worker/package.json) |
+| `packages/shared` | Browser-safe Zod schemas, user DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Error codes](../packages/shared/src/errors.ts) |
+| `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) |
+| `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoint routing and builds immutable object keys. | [S3 client](../packages/storage/src/index.ts) |
+
+## Service dependencies
+
+| Technology or service | What and why | Where |
+| --- | --- | --- |
+| PostgreSQL | Durable users, quota counters, and drive hierarchy. | [Compose](../docker-compose.yml) · [Core migration](../packages/db/migrations/0001_core.sql) |
+| Redis and Bun RedisClient | Expiring login sessions, atomic request counters, and readiness. | [Compose](../docker-compose.yml) · [Redis adapter](../apps/api/src/server.ts) · [Session and limiter scripts](../apps/api/src/security-store.ts) |
+| MinIO | Local private S3-compatible object store. | [Compose](../docker-compose.yml) · [Image build](../docker/minio/Dockerfile) |
+| MinIO init job | Creates the local private bucket and applies the anonymous access policy. | [Init script](../docker/minio/init.sh) |
+| Bun Argon2id | Hashes passwords on registration and verifies them on login. | [Password service](../apps/api/src/passwords.ts) · [Local seed](../packages/db/src/seed.ts) |
+| Pino and Fastify CORS | Structured request logging and credentialed browser requests from allowlisted origins. | [HTTP application](../apps/api/src/app.ts) · [Environment validation](../apps/api/src/config.ts) |
+| Bun, TypeScript, ESLint | Workspace tooling, strict type checks, lint, build, and tests. | [Root manifest](../package.json) · [Compiler options](../tsconfig.base.json) · [Lint rules](../eslint.config.mjs) |
+
+## Stored state and key patterns
+
+| Name or pattern | Purpose | Code |
+| --- | --- | --- |
+| `users` | Normalized identity, password hash and exact quota counters. | [Schema](../packages/db/migrations/0001_core.sql) · [User queries](../packages/db/src/users.ts) |
+| `drive_items` | Logical files and folders with owner-scoped ancestry. | [Core migration](../packages/db/migrations/0001_core.sql) |
+| `schema_migrations` | Ordered, checksummed PostgreSQL migration ledger. | [Migration runner](../packages/db/src/migrate.ts) |
+| `cloudvault:session:{sha256(token)}` | User ID with an absolute Redis TTL. Only the browser holds the original credential. | [Auth store](../apps/api/src/security-store.ts) |
+| `cloudvault:rate:auth:register:ip:{digest}` | Registration attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
+| `cloudvault:rate:auth:login:ip:{digest}` | Login attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
+| `cloudvault:rate:auth:login:email:{digest}` | Login attempts per address and normalized email. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
+| `objects/{ownerId}/{versionId}` | Immutable S3 payload key format reserved for upload and versioning. | [Key builder](../packages/storage/src/index.ts) |

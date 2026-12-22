@@ -1,5 +1,13 @@
 {
   "name": "@cloudvault/api",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@cloudvault/db": "workspace:*",
+    "@cloudvault/shared": "workspace:*",
+    "@fastify/cors": "11.4.3",
+    "cookie": "2.0.2",
+    "fastify": "5.12.10",
+    "zod": "4.6.7"
+  }
 }

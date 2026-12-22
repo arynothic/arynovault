@@ -1,0 +1,31 @@
+export const errorCodes = [
+  "BAD_REQUEST",
+  "VALIDATION_ERROR",
+  "UNSUPPORTED_MEDIA_TYPE",
+  "PAYLOAD_TOO_LARGE",
+  "ORIGIN_NOT_ALLOWED",
+  "EMAIL_IN_USE",
+  "INVALID_CREDENTIALS",
+  "UNAUTHENTICATED",
+  "RATE_LIMITED",
+  "DEPENDENCY_UNAVAILABLE",
+  "SERVICE_BUSY",
+  "NOT_FOUND",
+  "INTERNAL_ERROR",
+] as const;
+
+export type ErrorCode = (typeof errorCodes)[number];
+
+export interface FieldIssue {
+  path: string;
+  message: string;
+}
+
+export interface ErrorResponse {
+  error: {
+    code: ErrorCode;
+    message: string;
+    requestId: string;
+    issues?: FieldIssue[];
+  };
+}

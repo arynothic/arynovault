@@ -18,7 +18,9 @@
     "check": "bun run lint && bun run typecheck && bun run test",
     "db:migrate": "bun packages/db/src/migrate.ts",
     "db:seed": "bun packages/db/src/seed.ts",
-    "test:integration": "CLOUDVAULT_INTEGRATION=1 bun test integration.test.ts"
+    "test:integration": "CLOUDVAULT_INTEGRATION=1 bun test integration.test.ts",
+    "dev:api": "bun --watch apps/api/src/server.ts",
+    "build:api": "bun build --target=bun --packages=external --outdir=apps/api/dist apps/api/src/server.ts"
   },
   "devDependencies": {
     "bun-types": "1.4.5",

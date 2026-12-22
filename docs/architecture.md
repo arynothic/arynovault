@@ -1,12 +1,12 @@
 # Architecture plan
 
-This document describes the target system. Phase 1 implements the PostgreSQL schema, storage client, and local Compose infrastructure. Each domain phase adds its implemented contracts and verification results here.
+This document describes the target system. Phase 2 implements the HTTP API, authentication, and readiness on top of the PostgreSQL, Redis, and S3 infrastructure. Each domain phase adds its implemented contracts and verification results here.
 
 ```mermaid
 flowchart TD
     B["Browser and IndexedDB"]
     W["Next.js App Router and same-origin API ingress"]
-    A["Hono API on Bun"]
+    A["Fastify API on Bun"]
     P[("PostgreSQL")]
     R[("Redis")]
     S[("Private MinIO or AWS S3 bucket")]
@@ -40,7 +40,25 @@ Docker Compose provides persistent PostgreSQL, Redis, and MinIO services with he
 
 ## Authentication and authorization
 
-The production browser and the API ingress share an origin. The API issues opaque session tokens in HTTP-only, Secure, SameSite=Lax cookies with server-side Redis TTLs. Local HTTP development uses a development-only cookie configuration. Unsafe authenticated requests validate their origin. Authenticated responses use private, non-cacheable semantics where required.
+The browser and production API ingress share an origin. Fastify validates browser origins and rejects state-changing requests without an allowed `Origin`. The API uses HTTP-only, Secure, SameSite=Lax cookies in production. Registration writes a PostgreSQL user with a Bun Argon2id hash. A successful login rotates the current browser’s session and stores the digest of the fresh token in Redis with a fixed TTL. Logout removes that Redis record before expiring the cookie.
+
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant API as Fastify API
+    participant Redis
+    participant PG as PostgreSQL
+    Browser->>API: POST login with allowed Origin
+    API->>Redis: Check request limits
+    API->>PG: Fetch account by normalized email
+    API->>API: Verify Argon2id password
+    API->>Redis: Create session and revoke prior token atomically
+    API-->>Browser: User metadata and HTTP-only cookie
+    Browser->>API: GET current user with cookie
+    API->>Redis: Resolve session digest
+    API->>PG: Fetch public user fields
+    API-->>Browser: User metadata
+```
 
 The storage API applies a central permission evaluator to resource operations. For a registered collaborator, the closest applicable grant wins, including a direct grant on the item. The owner retains full access. Viewers read metadata and allowed content. Editors can modify authorized content and owners manage ACLs, shares, and permanent deletion. Link credentials grant only their explicit view or download scope and do not grant membership. Every link redemption checks expiration and revocation before issuing any short-lived read URL.
 
