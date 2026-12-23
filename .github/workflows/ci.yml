@@ -60,11 +60,13 @@ jobs:
           MINIO_ROOT_PASSWORD=$minio_password
           AWS_ACCESS_KEY_ID=cloudvault-local
           AWS_SECRET_ACCESS_KEY=$minio_password
+          S3_BUCKET=cloudvault
           S3_ENDPOINT=http://127.0.0.1:9000
           S3_PUBLIC_ENDPOINT=http://127.0.0.1:9000
           EOF
       - name: Build and start the stack
         run: |
+          bun -e 'import { readStorageConfig } from "./packages/storage/src/index.ts"; readStorageConfig()'
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 180
       - run: bun run test:integration
