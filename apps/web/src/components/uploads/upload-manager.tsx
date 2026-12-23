@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, ChevronUp, CloudUpload, Pause, RotateCw } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { formatBytes } from "../../lib/format";
 import type { UploadEntry, UploadQueue } from "../../lib/uploads/queue";
 import { Modal } from "../dialog";
@@ -78,19 +78,38 @@ function Entry({ entry, queue, confirm }: { entry: UploadEntry; queue: UploadQue
   </li>;
 }
 
-export function UploadManager({ queue, state, visible, changeVisibility }: {
+export function UploadManager({ queue, state, visible, changeVisibility, focusRequest }: {
   queue: UploadQueue; state: ReturnType<UploadQueue["snapshot"]>; visible: boolean; changeVisibility(open: boolean): void;
+  focusRequest: number;
 }) {
   const list = useId();
+  const manager = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLButtonElement>(null);
   const [cancel, setCancel] = useState<UploadEntry | null>(null);
+  useEffect(() => {
+    if (focusRequest) heading.current?.focus({ preventScroll: true });
+  }, [focusRequest]);
+  useEffect(() => {
+    if (!visible) return;
+    function followFocus(event: FocusEvent) {
+      if (event.target instanceof Node && !manager.current?.contains(event.target)) changeVisibility(false);
+    }
+    document.addEventListener("focusin", followFocus);
+    return () => document.removeEventListener("focusin", followFocus);
+  }, [visible, changeVisibility]);
   const transfers = state.entries.filter(({ phase }) => phase !== "canceled");
   const pending = transfers.filter(({ phase }) => phase !== "complete").length;
   const total = transfers.reduce((sum, entry) => sum + entry.record.fingerprint.size, 0);
   const written = transfers.reduce((sum, entry) => sum + transferred(entry), 0);
   const progressValue = total ? Math.min(100, Math.floor(written * 100 / total)) : pending ? 0 : 100;
 
-  return <aside className="upload-manager" aria-label="Upload manager">
-    <button className="upload-manager-heading" type="button" aria-expanded={visible} aria-controls={list} onClick={() => changeVisibility(!visible)}>
+  return <aside ref={manager} className="upload-manager" aria-label="Upload manager" onKeyDown={(event) => {
+    if (event.key !== "Escape" || cancel || !visible) return;
+    event.preventDefault();
+    changeVisibility(false);
+    heading.current?.focus();
+  }}>
+    <button ref={heading} className="upload-manager-heading" type="button" aria-expanded={visible} aria-controls={list} onClick={() => changeVisibility(!visible)}>
       <CloudUpload size={21} aria-hidden="true" /><strong>Uploads</strong>{pending > 0 && <span>{pending} pending</span>}
       {visible ? <ChevronDown size={19} aria-hidden="true" /> : <ChevronUp size={19} aria-hidden="true" />}
     </button>

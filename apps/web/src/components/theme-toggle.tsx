@@ -18,7 +18,11 @@ export function ThemeToggle({ initial }: { initial: "light" | "dark" | null }) {
 
   function toggle() {
     const theme = dark ? "light" : "dark";
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.dataset.theme = theme;
+    root.getBoundingClientRect();
+    root.classList.remove("theme-switching");
     document.cookie = `cloudvault_theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
     setDark(!dark);
   }

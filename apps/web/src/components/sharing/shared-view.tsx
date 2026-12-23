@@ -4,7 +4,7 @@ import type { ShareRedemption } from "@cloudvault/shared";
 import { ChevronLeft, ChevronRight, Download, File, Folder, Link2 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { formatBytes } from "../../lib/format";
 import { browserApi, RequestError } from "../../lib/http";
 import { openDownload } from "../../lib/object-access";
@@ -28,6 +28,9 @@ function RedeemedShare({ token }: { token: string }) {
   const [result, setResult] = useState<{ selection: Selection; revision: number; data?: ShareRedemption; error?: RequestError } | null>(null);
   const [downloadError, setDownloadError] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const focusAfterLoad = useRef(false);
   const { path, cursor } = selection;
   const itemId = path.at(-1)?.id;
   const current = result?.selection === selection && result.revision === revision ? result : null;
@@ -50,13 +53,24 @@ function RedeemedShare({ token }: { token: string }) {
     return () => controller.abort();
   }, [cursor, itemId, password, revision, selection, token]);
 
-  function select(next: Selection) { setDownloadError(""); setSelection(next); }
+  useEffect(() => {
+    if (!current) return;
+    if (passwordInput.current) passwordInput.current.focus();
+    else if (focusAfterLoad.current) heading.current?.focus();
+    focusAfterLoad.current = false;
+  }, [current]);
+
+  function select(next: Selection) {
+    focusAfterLoad.current = true;
+    setDownloadError("");
+    setSelection(next);
+  }
   const refresh = () => setRevision((value) => value + 1);
 
   function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = new FormData(event.currentTarget).get("password");
-    if (typeof value === "string" && value) { setPassword(value); refresh(); }
+    if (typeof value === "string" && value) { focusAfterLoad.current = true; setPassword(value); refresh(); }
   }
 
   async function download() {
@@ -78,17 +92,21 @@ function RedeemedShare({ token }: { token: string }) {
   if (challenge === "SHARE_PASSWORD_REQUIRED" || challenge === "SHARE_PASSWORD_INVALID") return <section className="empty-state share-empty">
     <div className="empty-icon"><Link2 size={25} aria-hidden="true" /></div><h1>Password required</h1>
     <form className="inline-form" onSubmit={unlock}>
-      <label className="field">Share link password <input name="password" type="password" required maxLength={128} autoComplete="current-password" /></label>
-      {challenge === "SHARE_PASSWORD_INVALID" && <p className="field-error" role="alert">Check the link password and try again.</p>}
+      <label className="field">Share link password <input ref={passwordInput} name="password" type="password" required maxLength={128}
+        autoComplete="current-password" aria-invalid={challenge === "SHARE_PASSWORD_INVALID"}
+        aria-describedby={challenge === "SHARE_PASSWORD_INVALID" ? "share-password-error" : undefined} /></label>
+      {challenge === "SHARE_PASSWORD_INVALID" && <p id="share-password-error" className="field-error">Check the link password and try again.</p>}
       <button type="submit" className="button button-primary">Open share</button>
     </form>
   </section>;
   if (!data) return <section className="empty-state share-empty">
-    <div className="empty-icon"><Link2 size={25} aria-hidden="true" /></div><h1>Share unavailable</h1>
-    <p role="status">{current.error?.message ?? "This link may have expired."}</p>
+    <div className="empty-icon"><Link2 size={25} aria-hidden="true" /></div><h1 ref={heading} tabIndex={-1}>Share unavailable</h1>
+    <p role="status">{challenge === "NOT_FOUND" && path.length === 1
+      ? "Ask the person who shared this item for a new link."
+      : current.error?.message ?? "Unable to open the share. Try again."}</p>
     {challenge === "FORBIDDEN" || challenge === "UNAUTHENTICATED"
       ? <a className="button button-primary" href={shareSignIn(token)}>Sign in</a>
-      : <button type="button" className="button" onClick={refresh}>Try again</button>}
+      : challenge !== "NOT_FOUND" && <button type="button" className="button" onClick={refresh}>Try again</button>}
     {path.length > 1 && <button type="button" className="button" onClick={() => select(root)}>Open shared root</button>}
   </section>;
 
@@ -100,7 +118,7 @@ function RedeemedShare({ token }: { token: string }) {
           <ChevronRight size={14} aria-hidden="true" /></span>)}
     </nav>}
     <header className="workspace-heading">
-      <div><h1><bdi>{item.name}</bdi></h1><p>{scope === "download" ? "Downloads allowed" : "Preview only"}</p></div>
+      <div><h1 ref={heading} tabIndex={-1}><bdi>{item.name}</bdi></h1><p>{scope === "download" ? "Downloads allowed" : "Preview only"}</p></div>
       {item.kind === "file" && scope === "download" && <button className="button button-primary" type="button" disabled={downloading} onClick={() => void download()}><Download size={17} aria-hidden="true" /> Download</button>}
     </header>
     {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}

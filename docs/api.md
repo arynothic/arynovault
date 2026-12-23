@@ -4,6 +4,8 @@ The API uses JSON and versioned application routes under `/api/v1`. Health probe
 
 ## Requests and errors
 
+In local Compose, use the browser origin at `http://localhost:3000` for `/api/v1/` requests or the loopback API port at `http://127.0.0.1:3001` for direct calls. Include the configured browser `Origin` for state changes. The web proxy passes the session cookie and origin to Fastify. [Ports and startup](operations.md#local-compose-stack)
+
 Use `Content-Type: application/json` for registration and login, and include an allowed `Origin` on all state-changing requests. Browser clients send requests with credentials enabled. A request body can contain at most 16 KiB. The server returns a UUID in `X-Request-Id` and sends `Cache-Control: no-store`.
 
 Errors use this shape. Field issues appear on validation errors.

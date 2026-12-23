@@ -1,6 +1,6 @@
 # Operations
 
-## Local Compose infrastructure
+## Local Compose stack
 
 | Service | Host address | Persistence and readiness |
 | --- | --- | --- |
@@ -8,25 +8,36 @@
 | `redis` | `127.0.0.1:6379` | `redis-data`, AOF, `PING`, no-eviction policy |
 | `minio` | `127.0.0.1:9000` API, `127.0.0.1:9001` console | `minio-data`, S3 readiness endpoint |
 | `minio-init` | One-shot service | Waits for MinIO and creates the private bucket idempotently |
+| `migrate` | One-shot service | Waits for PostgreSQL and applies checksummed migrations |
+| `api` | `127.0.0.1:3001` | Waits for both one-shot jobs and Redis. `/ready` checks PostgreSQL and Redis. |
+| `worker` | Internal process | Waits for both one-shot jobs and Redis. Its probe checks the process ID recorded after the consumers connect. |
+| `web` | `127.0.0.1:3000` | Waits for API readiness and serves the standalone build. Its probe requests `/sign-in`. |
 
 Compose publishes development ports on loopback. Inside the project network, use service names and container ports, such as `postgres:5432`, `redis:6379`, and `minio:9000`. The MinIO images build the server and client from pinned community source releases. The first build downloads Go modules. [MinIO server release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) · [MinIO client release](https://github.com/minio/mc/releases/tag/RELEASE.2025-08-13T08-35-41Z)
 
-Copy [.env.example](../.env.example) to `.env` and set these local values before starting services.
+Copy [.env.example](../.env.example) to `.env` and set `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD`. MinIO requires at least eight characters. The backend entrypoint builds the internal PostgreSQL URL from the configured credentials. Compose supplies the internal Redis and MinIO addresses and the web's internal API origin. Keep `WEB_ORIGIN` and `S3_PUBLIC_ENDPOINT` aligned with the URLs opened by the browser.
 
-- Choose a PostgreSQL password and set `DATABASE_URL` to `postgres://cloudvault:<url-encoded-password>@127.0.0.1:5432/cloudvault`. Match the configured database, user, and port.
-- Choose a MinIO root password of at least 8 characters. For local storage tests, set `AWS_ACCESS_KEY_ID` to the MinIO root user and `AWS_SECRET_ACCESS_KEY` to the MinIO root password.
-- Set `DEMO_PASSWORD` to a local password of at least 12 characters if you want demo metadata. The authentication API accepts the demo account after seeding.
+```sh
+docker compose up -d --build --wait
+docker compose ps -a
+```
+
+Open [CloudVault](http://localhost:3000) and create an account. Compose publishes development ports on loopback. `docker compose down` stops the application and retains the named data volumes. Inspect startup failures with `docker compose logs migrate minio-init api worker web`. [Compose dependency conditions](https://docs.docker.com/compose/how-tos/startup-order)
+
+### Host development and demo seed
+
+For host-side commands, set `DATABASE_URL` to `postgres://cloudvault:<url-encoded-password>@127.0.0.1:5432/cloudvault`. Match the database, account, and published port. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to your MinIO root credentials and keep both S3 endpoints on the published MinIO host. Set `DEMO_PASSWORD` to a local password of at least 12 characters if you want to seed the `demo@example.test` account.
+
+For hot reload, run the infrastructure only and start the app processes from the host in separate terminals.
 
 ```sh
 bun install --frozen-lockfile
 docker compose up -d --build --wait postgres redis minio
 docker compose run --rm --build --no-deps minio-init
 bun run db:migrate
-bun run db:seed
-bun run dev:api
 ```
 
-Inspect running services with `docker compose ps`. Stop them with `docker compose down`, which retains the named data volumes.
+Run `bun run dev:api`, `bun run dev:worker`, and `bun run dev:web` in separate terminals. Run `bun run db:seed` from the host after migration if you configured the demo password. For an existing Compose stack, stop `api`, `worker`, and `web` before starting the host processes on the same ports.
 
 ## Authentication runtime
 
@@ -38,7 +49,14 @@ Serve the production UI and API through the same HTTPS ingress. Set `NODE_ENV=pr
 
 Run `bun run dev:web` from the repository root with the API running. Open [localhost on port 3000](http://localhost:3000) so browser requests use the origin in `.env.example`. Set `WEB_API_ORIGIN` to an HTTP or HTTPS origin reachable from the web process. It defaults to `http://127.0.0.1:3001`.
 
-Build with `bun run build:web` and serve with `bun run --cwd apps/web start`. `bun run build:web --webpack` uses the alternate Next.js compiler if the environment restricts Turbopack’s local worker connections. The dashboard reads private data on the server and browsers use relative `/api/v1/` paths. Route `/api/v1/` to Fastify at production ingress to preserve request IPs. The local Next.js proxy forwards cookies and the browser origin. It omits client-supplied forwarding headers, and the API rate-limits by the connection address unless it receives trusted ingress headers. [Next.js Route Handlers](https://nextjs.org/docs/app/guides/backend-for-frontend)
+Build with `bun run build:web`, or use `bun run build:web --webpack` if the environment restricts Turbopack’s local worker connections. The web image copies the traced standalone tree and `.next/static`. To run the same output on the host from the repository root, copy the static assets and start the generated entrypoint. [Next.js standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)
+
+```sh
+cp -R apps/web/.next/static apps/web/.next/standalone/apps/web/.next/
+HOSTNAME=127.0.0.1 PORT=3000 WEB_API_ORIGIN=http://127.0.0.1:3001 node apps/web/.next/standalone/apps/web/server.js
+```
+
+The dashboard reads private data on the server and browsers use relative `/api/v1/` paths. Route `/api/v1/` to Fastify at production ingress to preserve request IPs. The local Next.js proxy forwards cookies and the browser origin. It omits client-supplied forwarding headers, and the API rate-limits by the connection address unless it receives trusted ingress headers. [Next.js Route Handlers](https://nextjs.org/docs/app/guides/backend-for-frontend)
 
 Auth counters use fixed windows with a first-attempt expiry. Registration and login limit attempts per connection address. Login also limits by address and normalized email. Redis creates or expires counters atomically, and the API returns `Retry-After` on rejection. A session has an absolute Redis TTL, and current-user requests leave that TTL intact. [Redis rate limit pattern](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter) · [Cookie configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies)
 
@@ -52,7 +70,7 @@ Text previews use direct `GET` requests and may send a signed single-byte-range 
 
 ### AWS S3
 
-Provision a private bucket with Block Public Access enabled and grant the application's workload role only the bucket and object actions it needs. Set `S3_BUCKET` and `AWS_REGION`, clear both S3 endpoint overrides, and set `S3_FORCE_PATH_STYLE=false`. The AWS SDK uses its default credential chain. AWS credentials should come from the deployed workload identity.
+Provision a private bucket with Block Public Access enabled and grant the application's workload role only the bucket and object actions it needs. In the deployed API and worker environment, set `S3_BUCKET` and `AWS_REGION`, clear both S3 endpoint overrides, and set `S3_FORCE_PATH_STYLE=false`. Use the AWS SDK credential chain with the deployed workload identity. Build the backend image target independently of the local Compose MinIO settings, and supply real `DATABASE_URL` and `REDIS_URL` values at runtime. Run the migration entrypoint before launching API and worker replicas.
 
 Apply a bucket CORS rule with the real application origin and the headers used by the browser transfer client. [AWS S3 CORS configuration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enabling-cors-examples.html)
 
@@ -73,6 +91,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | Variable | Purpose |
 | --- | --- |
 | `WEB_ORIGIN` | Browser origin used for local MinIO CORS. Defaults to `http://localhost:3000`. |
+| `WEB_PORT` | Host port for the Compose dashboard. Defaults to `3000`. Update `WEB_ORIGIN` when changing this port. |
 | `WEB_API_ORIGIN` | Server-only API origin requested by Next.js. Defaults to `http://127.0.0.1:3001`. |
 | `NODE_ENV` | `production` enables HTTPS-only origins, Secure cookies, and HSTS. Defaults to `development`. |
 | `API_HOST`, `API_PORT` | API bind address and port. Defaults are `127.0.0.1` and `3001`. |
@@ -98,6 +117,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | `VERSION_READ_URL_SECONDS` | Maximum signed read URL lifetime for version and share reads. Defaults to 60 seconds with a 300-second maximum. |
 | `WORKER_CONCURRENCY` | Parallel file-processing jobs per worker process. Defaults to 2. Range 1–8. |
 | `WORKER_BATCH_SIZE` | Candidates per cleanup batch and owners per reconciliation page. Defaults to 40. Range 1–200. |
+| `WORKER_READY_FILE` | Optional path for the worker readiness PID file. Compose uses `/tmp/cloudvault-worker-ready`. |
 | `TRASH_RETENTION_DAYS` | Age in days before a trashed item or subtree is eligible for automatic purge. Defaults to 30. Range 1–3650. |
 | `VERSION_PRUNE_DAYS` | Minimum age in days for historical-version pruning. Defaults to 0, which disables the schedule. Range 0–3650. |
 | `VERSION_KEEP_LATEST` | Number of newest versions retained by pruning, including the current version. Defaults to 5. Range 1–1000. |
@@ -110,9 +130,12 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 docker compose config --quiet
 bun run check
 bun run test:integration
+bun run test:e2e
 ```
 
 The integration command exercises migrations, auth, concurrent folder moves, signed MinIO requests, interrupted uploads, version restores, sharing, and competing quota reservations. It also checks worker retries and schedules in Redis, checksum verification, thumbnail generation, pruning, and garbage collection. Start and initialize Compose first. The suite creates isolated database schemas, object keys, and Redis test queues and cleans them up when it finishes.
+
+The stack smoke scenario starts at `WEB_ORIGIN` and traverses the published web, API, and S3 endpoints. It creates a disposable account, sends an unacknowledged part of a 21 MiB upload, reconciles storage, resumes, and checks idempotent completion. It publishes a second version, restores the first as the third, and matches the SHA-256 digest of each download. It verifies the worker's measured checksum and WebP, then redeems and revokes a preview-only link. Cleanup deletes its files and ends its session. The generated account remains in the local database. [Smoke scenario](../tests/e2e/stack.ts)
 
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.
@@ -160,6 +183,10 @@ bun run build:worker
 ```
 
 For a built deployment run `bun apps/worker/dist/server.js` with workspace dependencies installed. Worker replicas use the same queues, prefix, storage, retention policy, and Redis settings. Each replica handles `WORKER_CONCURRENCY` file jobs and up to two maintenance jobs concurrently. BullMQ upserts one scheduler per name across replicas. Redis uses `noeviction` and append-only persistence in Compose. To scale, add replicas with matching settings and account for PostgreSQL connections, S3 read throughput, and native image memory per process. [BullMQ job schedulers](https://docs.bullmq.io/guide/job-schedulers/)
+
+```sh
+docker compose up -d --scale worker=2 --wait
+```
 
 | Queue job | Schedule or trigger | Effect |
 | --- | --- | --- |

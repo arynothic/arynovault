@@ -1,6 +1,6 @@
-# Architecture plan
+# Architecture
 
-This document describes the target system and the pieces built through Phase 8. The Next.js dashboard uses the API for identity, drive metadata, current downloads, and storage usage. The API also implements resumable uploads, immutable versions, and sharing. A separate worker processes versions and maintains storage through BullMQ.
+The Next.js dashboard uses Fastify for identity, drive metadata, and control of transfers, versions, and sharing. The browser exchanges payload bytes with MinIO or S3. PostgreSQL keeps durable state, and the Bun worker uses BullMQ to process published versions and maintain storage.
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,20 @@ flowchart TD
 
 ## Local infrastructure
 
-Docker Compose provides persistent PostgreSQL, Redis, and MinIO services with health checks. A one-shot init job provisions the private MinIO bucket. PostgreSQL applies checked-in SQL under a migration lock, and the S3 client separates the service endpoint from the browser signing endpoint. [Database schema and migrations](database.md) · [Environment and Compose topology](operations.md)
+Docker Compose provides persistent PostgreSQL, Redis, and MinIO services with health checks. One-shot services apply checked-in SQL under a migration lock and provision the private bucket. The API and worker start after both jobs succeed. The worker's readiness marker follows broker connection and schedule setup. The standalone web process starts once the API is ready. The S3 client separates the internal service endpoint from the browser signing endpoint. [Database schema and migrations](database.md) · [Environment and Compose topology](operations.md)
+
+```mermaid
+flowchart LR
+    PG["PostgreSQL healthy"] --> M["Migrate succeeds"]
+    MinIO["MinIO healthy"] --> B["Bucket initialization succeeds"]
+    Redis["Redis healthy"] --> API["API ready"]
+    Redis --> W["Worker ready"]
+    M --> API
+    M --> W
+    B --> API
+    B --> W
+    API --> Web["Standalone web"]
+```
 
 ## Web dashboard
 

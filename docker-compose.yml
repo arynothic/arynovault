@@ -1,12 +1,32 @@
 name: cloudvault
 
+x-database-env: &database-env
+  POSTGRES_DB: ${POSTGRES_DB:-cloudvault}
+  POSTGRES_USER: ${POSTGRES_USER:-cloudvault}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+x-backend-env: &backend-env
+  <<: *database-env
+  REDIS_URL: redis://redis:6379
+  S3_BUCKET: ${S3_BUCKET:-cloudvault}
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-cloudvault-local}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+  S3_FORCE_PATH_STYLE: "true"
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    target: backend
+  init: true
+
 services:
   postgres:
     image: postgres:17-bookworm
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-cloudvault}
-      POSTGRES_USER: ${POSTGRES_USER:-cloudvault}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    environment: *database-env
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -62,6 +82,106 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
       S3_BUCKET: ${S3_BUCKET:-cloudvault}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+
+  migrate:
+    <<: *backend
+    image: cloudvault-migrate:local
+    command: ["bun", "packages/db/src/migrate.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *database-env
+
+  api:
+    <<: *backend
+    image: cloudvault-api:local
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *backend-env
+      NODE_ENV: development
+      API_HOST: 0.0.0.0
+      API_PORT: "3001"
+      API_LOG_LEVEL: ${API_LOG_LEVEL:-info}
+      API_ALLOWED_ORIGINS: ${API_ALLOWED_ORIGINS:-${WEB_ORIGIN:-http://localhost:3000}}
+      API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-28800}
+      AUTH_RATE_WINDOW_SECONDS: ${AUTH_RATE_WINDOW_SECONDS:-60}
+      AUTH_LOGIN_IP_LIMIT: ${AUTH_LOGIN_IP_LIMIT:-20}
+      AUTH_LOGIN_EMAIL_LIMIT: ${AUTH_LOGIN_EMAIL_LIMIT:-5}
+      AUTH_REGISTER_IP_LIMIT: ${AUTH_REGISTER_IP_LIMIT:-5}
+      AUTH_MAX_PASSWORD_OPERATIONS: ${AUTH_MAX_PASSWORD_OPERATIONS:-4}
+      DEFAULT_STORAGE_QUOTA_BYTES: ${DEFAULT_STORAGE_QUOTA_BYTES:-1073741824}
+      UPLOAD_MAX_FILE_BYTES: ${UPLOAD_MAX_FILE_BYTES:-1073741824}
+      UPLOAD_TTL_SECONDS: ${UPLOAD_TTL_SECONDS:-86400}
+      UPLOAD_PRESIGN_SECONDS: ${UPLOAD_PRESIGN_SECONDS:-300}
+      UPLOAD_MAX_ACTIVE: ${UPLOAD_MAX_ACTIVE:-32}
+      UPLOAD_INIT_LIMIT: ${UPLOAD_INIT_LIMIT:-30}
+      VERSION_READ_URL_SECONDS: ${VERSION_READ_URL_SECONDS:-60}
+    ports:
+      - "127.0.0.1:${API_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const r = await fetch('http://127.0.0.1:3001/ready'); if (!r.ok) process.exit(1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    <<: *backend
+    image: cloudvault-worker:local
+    command: ["bun", "apps/worker/src/server.ts"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *backend-env
+      WORKER_READY_FILE: /tmp/cloudvault-worker-ready
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-40}
+      TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
+      VERSION_PRUNE_DAYS: ${VERSION_PRUNE_DAYS:-0}
+      VERSION_KEEP_LATEST: ${VERSION_KEEP_LATEST:-5}
+      VERSION_PRUNE_DRY_RUN: ${VERSION_PRUNE_DRY_RUN:-true}
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const pid = Number(await Bun.file(process.env.WORKER_READY_FILE).text()); if (!Number.isSafeInteger(pid) || pid <= 1) process.exit(1); process.kill(pid, 0)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: web
+    init: true
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      WEB_API_ORIGIN: http://api:3001
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/sign-in').then(r => { if (!r.ok) process.exit(1) })"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
 
 volumes:
   postgres-data:

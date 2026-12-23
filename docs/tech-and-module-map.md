@@ -1,6 +1,6 @@
 # Technology and module map
 
-This map tracks components implemented through Phase 8 and the boundaries established for later work.
+This map tracks CloudVault's workspace modules, services, durable records, and runtime key patterns.
 
 ## Workspace packages
 
@@ -13,6 +13,9 @@ This map tracks components implemented through Phase 8 and the boundaries establ
 | `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
 | `packages/jobs` | Shared BullMQ queues, retry policy, and object cleanup paths used by both the API and worker. | [Queues](../packages/jobs/src/queues.ts) · [Cleanup](../packages/jobs/src/cleanup.ts) |
 | `packages/storage` | AWS SDK v3 configures S3 and MinIO endpoints, builds immutable object keys, and opens worker read streams. | [S3 client](../packages/storage/src/index.ts) · [Multipart adapter](../packages/storage/src/multipart.ts) · [Version storage](../packages/storage/src/versions.ts) · [Processing storage](../packages/storage/src/processing.ts) |
+| `docker` | Builds Bun backend and standalone Node web images, prepares local database connection strings, and builds and initializes MinIO. | [Image stages](../docker/Dockerfile) · [Backend entrypoint](../docker/backend-entrypoint.sh) · [MinIO build](../docker/minio/Dockerfile) · [Compose topology](../docker-compose.yml) |
+| `tests` and package test directories | Workspace checks, API and SQL scenarios, browser transport tests, and full-stack HTTP smoke verification. | [Workspace tests](../tests/workspaces.test.ts) · [Stack scenario](../tests/e2e/stack.ts) · [Test commands](../package.json) |
+| `docs` | Architecture, API, schema, deployment walkthroughs, and decision records. | [Documentation index](../README.md#documentation) |
 
 ## Service dependencies
 
@@ -29,6 +32,10 @@ This map tracks components implemented through Phase 8 and the boundaries establ
 | Tailwind CSS, PostCSS, Geist, and Lucide | Base CSS and utilities, semantic theme tokens, a local variable font, and a shared line icon set. | [PostCSS setup](../apps/web/postcss.config.mjs) · [Global styles](../apps/web/src/app/globals.css) · [File icons](../apps/web/src/components/file-visual.tsx) |
 | MinIO | Local private S3-compatible object store. | [Compose](../docker-compose.yml) · [Image build](../docker/minio/Dockerfile) |
 | MinIO init job | Creates the local private bucket and applies the anonymous access policy. | [Init script](../docker/minio/init.sh) |
+| `migrate` Compose job | Applies checksummed SQL before the API and worker start. | [Compose dependencies](../docker-compose.yml) · [Migration runner](../packages/db/src/migrate.ts) |
+| `api` Compose service | Bun process on port 3001 with PostgreSQL and Redis readiness. | [Image stages](../docker/Dockerfile) · [Readiness route](../apps/api/src/app.ts) |
+| `worker` Compose service | Bun BullMQ process with a readiness marker created after the broker connections and job schedules are ready. | [Worker bootstrap](../apps/worker/src/server.ts) · [Container probe](../docker-compose.yml) |
+| `web` Compose service | Node serves a Next.js standalone build with traced runtime dependencies and static assets. | [Next config](../apps/web/next.config.ts) · [Runtime image](../docker/Dockerfile) |
 | Bun Argon2id | Hashes and verifies account and optional share passwords with a per-process concurrency limit. | [Password service](../apps/api/src/passwords.ts) · [Share service](../apps/api/src/share-service.ts) · [Local seed](../packages/db/src/seed.ts) |
 | Pino and Fastify CORS | Structured request logging and credentialed browser requests from allowlisted origins. | [HTTP application](../apps/api/src/app.ts) · [Environment validation](../apps/api/src/config.ts) |
 | Bun, TypeScript, ESLint | Workspace tooling, strict type checks, lint, build, and tests. | [Root manifest](../package.json) · [Compiler options](../tsconfig.base.json) · [Lint rules](../eslint.config.mjs) |

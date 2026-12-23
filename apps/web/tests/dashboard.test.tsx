@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AuthForm } from "../src/components/auth-form";
 import { FileBrowser } from "../src/components/file-browser";
 import { StorageDetails, StorageSummary } from "../src/components/storage";
+import { UploadManager } from "../src/components/uploads/upload-manager";
 import { defaultQuery, driveHref } from "../src/lib/drive-query";
+import { initialUploads, UploadQueue } from "../src/lib/uploads/queue";
 
 const viewer: DriveItem = {
   id: "bf94ff7b-a0a8-41b8-ab9c-f47906feba44", ownerId: "c39a8640-99ca-4275-8332-b6f684a7feaa", parentId: null,
@@ -53,4 +55,18 @@ test("changing a scoped filter drops stale pagination and preserves file layout"
   const query = { ...defaultQuery, layout: "grid" as const, q: "Q4 & notes", cursor: "old" };
   expect(driveHref(query, { type: "document" })).toBe("/drive?layout=grid&q=Q4+%26+notes&type=document");
   expect(driveHref(query, { layout: "list", cursor: query.cursor })).toBe("/drive?q=Q4+%26+notes&cursor=old");
+});
+
+test("the upload tray exposes a named disclosure with a matched panel", () => {
+  const queue = new UploadQueue(viewer.ownerId);
+  for (const visible of [false, true]) {
+    const html = renderToStaticMarkup(<UploadManager queue={queue} state={initialUploads} visible={visible}
+      changeVisibility={() => {}} focusRequest={0} />);
+    expect(html).toContain('aria-label="Upload manager"');
+    expect(html).toContain(`aria-expanded="${visible}"`);
+    const panelId = html.match(/aria-controls="([^"]+)"/)?.[1];
+    expect(panelId).toBeTruthy();
+    expect(html).toContain(`id="${panelId}"`);
+    expect(html.includes('hidden="" class="upload-panel"')).toBe(!visible);
+  }
 });

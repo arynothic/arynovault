@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { createDatabase } from "@cloudvault/db";
 import { createQueues, createWorkers, uploadProgressKey } from "@cloudvault/jobs";
 import { createMultipartStorage, createProcessingStorage, createStorageClients, readStorageConfig } from "@cloudvault/storage";
@@ -12,6 +13,7 @@ function log(event: string, data: Record<string, unknown> = {}) {
 
 async function start() {
   const config = readWorkerConfig();
+  const readyFile = process.env.WORKER_READY_FILE;
   const storage = createStorageClients(readStorageConfig());
   const database = createDatabase(config.databaseUrl);
   const onRedisError = () => log("queue_connection_error", { level: "error" });
@@ -48,6 +50,7 @@ async function start() {
   let closing: Promise<void> | undefined;
   function shutdown() {
     closing ??= (async () => {
+      if (readyFile) await rm(readyFile, { force: true }).catch(() => log("worker_ready_file_remove_failed", { level: "error" }));
       await workers.close();
       await queues.close();
       redis.close();
@@ -70,6 +73,10 @@ async function start() {
     await queues.schedule("quota-reconciliation", 60 * 60_000);
     if (config.pruneDays > 0) await queues.schedule("version-pruning", 60 * 60_000);
     else await queues.maintenance.removeJobScheduler("version-pruning");
+    if (readyFile) {
+      await Promise.all([workers.processing.waitUntilReady(), workers.maintenance.waitUntilReady()]);
+      if (!closing) await Bun.write(readyFile, String(process.pid));
+    }
     if (!closing) {
       log("worker_started", { concurrency: config.concurrency });
       await Promise.all([workers.processing.run(), workers.maintenance.run()]);

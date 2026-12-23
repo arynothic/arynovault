@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { appearance } from "../lib/theme";
 import "./globals.css";
@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "Browse, organize, and share files in CloudVault.",
   referrer: "no-referrer",
 };
+
+export const viewport: Viewport = { viewportFit: "cover" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const theme = await appearance();

@@ -26,6 +26,7 @@ export function UploadProvider({ actorId, children }: { actorId: string; childre
   const router = useRouter();
   const [queue] = useState(() => new UploadQueue(actorId));
   const [visible, setVisible] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const [error, setError] = useState("");
   const state = useSyncExternalStore(queue.subscribe, queue.snapshot, () => initialUploads);
   const revision = useRef(0);
@@ -37,7 +38,10 @@ export function UploadProvider({ actorId, children }: { actorId: string; childre
   }, [router, state.revision]);
 
   const context = useMemo<UploadActions>(() => ({
-    queue, open: () => setVisible(true),
+    queue, open() {
+      setVisible(true);
+      setFocusRequest((value) => value + 1);
+    },
     add(files: File[], target: Target) {
       if (!files.length) return;
       setError("");
@@ -48,7 +52,8 @@ export function UploadProvider({ actorId, children }: { actorId: string; childre
   return <Context.Provider value={context}>
     {children}
     <div className="sr-only" role="status">{state.notice}</div>
-    {(visible || state.entries.length > 0) && <UploadManager queue={queue} state={state} visible={visible} changeVisibility={setVisible} />}
+    {(visible || focusRequest > 0 || state.entries.length > 0) && <UploadManager queue={queue} state={state} visible={visible}
+      changeVisibility={setVisible} focusRequest={focusRequest} />}
     {error && <div className="toast" role="alert">{error}<button className="icon-button" type="button" onClick={() => setError("")} aria-label="Dismiss upload error"><X size={17} aria-hidden="true" /></button></div>}
   </Context.Provider>;
 }

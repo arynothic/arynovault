@@ -19,6 +19,7 @@
     "db:migrate": "bun packages/db/src/migrate.ts",
     "db:seed": "bun packages/db/src/seed.ts",
     "test:integration": "CLOUDVAULT_INTEGRATION=1 bun test integration.test.ts",
+    "test:e2e": "bun tests/e2e/stack.ts",
     "dev:api": "bun --watch apps/api/src/server.ts",
     "build:api": "bun build --target=bun --packages=external --outdir=apps/api/dist apps/api/src/server.ts",
     "dev:worker": "bun --watch apps/worker/src/server.ts",

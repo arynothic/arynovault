@@ -165,6 +165,8 @@ bun run db:seed
 
 The runner reads numbered SQL files in [the migrations directory](../packages/db/migrations). The drive migration installs `pg_trgm` in `public`. The migration role needs permission to install it if absent. A transaction-scoped advisory lock serializes concurrent runs. The ledger must match a prefix of the current files and their checksums. The runner applies pending SQL and records it in one transaction. Add a new numbered migration to modify a deployed schema. Reserve non-transactional SQL operations for a separately designed migration mechanism.
 
+The Compose `migrate` service runs the same migration program as `bun run db:migrate`. The API and worker wait for it to exit successfully. The local demo seed remains a separate host command that connects to the published PostgreSQL port. [Compose startup and seeding](operations.md#local-compose-stack)
+
 The local seed requires `DEMO_PASSWORD` and a loopback database URL. It creates the demo user and inserts `Projects` with a nested `Archive` folder. The seed uses fixed UUIDs and preserves existing seed rows and their hashes on rerun. The API login accepts the seeded account. The typed user repository relies on the email uniqueness constraint to resolve concurrent registrations at insert time. It initializes empty quota counters and needs no S3 objects.
 
 ## Upload and version tables

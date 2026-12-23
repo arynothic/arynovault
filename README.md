@@ -2,7 +2,7 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 9** connects the web dashboard to resumable multipart uploads, file previews, version history and restores, and public or private sharing. Sign in to browse My Drive, Recent, Starred, Shared with me, Trash, and Activity.
+The local Compose stack runs the dashboard, API, and worker alongside PostgreSQL, Redis, and MinIO. Sign in to browse My Drive, Recent, Starred, Shared with me, Trash, and Activity.
 
 ## Engineering highlights
 
@@ -12,7 +12,7 @@ CloudVault is a distributed file storage project with a Google Drive–inspired 
 - **Scoped sharing.** Direct grants can override inherited folder access. Owners can issue public or collaborator-only links with expiration, password protection, and download controls.
 - **Recoverable processing.** A transactional outbox feeds the Bun worker. The worker streams SHA-256 verification, generates bounded WebP thumbnails, and schedules upload cleanup, Trash collection, quota repair, and optional version pruning.
 
-## Target architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -47,31 +47,27 @@ flowchart LR
 
 ## Quick start
 
-Install Bun 1.5+ and Node.js 22.13+ on the 22.x line or Node.js 24+. Run these commands from the repository root.
+Install Docker with Compose V2. Copy [.env.example](.env.example) to `.env` and fill in `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD`. Run from the repository root.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps -a
+```
+
+Open [CloudVault on localhost](http://localhost:3000), create an account, and choose **Upload files** in My Drive. Compose applies migrations and creates the private bucket before starting the API and worker. See the [operations guide](docs/operations.md#local-compose-stack) for ports, local development, and scaling.
+
+For the local demo account, install Bun 1.5+ and Node.js 22.13+ on the 22.x line or Node.js 24+. Set `DATABASE_URL` to the published PostgreSQL database and `DEMO_PASSWORD=cloudvault-demo-local` in `.env`, then seed.
 
 ```sh
 bun install --frozen-lockfile
-bun run check
-```
-
-Copy [.env.example](.env.example) to `.env` and set local database and MinIO credentials as described in the [operations guide](docs/operations.md#local-compose-infrastructure). Run:
-
-```sh
-docker compose up -d --build --wait postgres redis minio
-docker compose run --rm --build --no-deps minio-init
-bun run db:migrate
 bun run db:seed
-bun run test:integration
-bun run dev:api
 ```
 
-Run `bun run dev:worker` in a second terminal using the same `.env`. The worker and API share PostgreSQL, Redis, and object storage. See [worker operations](docs/operations.md#worker-operations) for schedules, retention settings, and failure inspection.
-
-Run `bun run dev:web` in a third terminal and open [CloudVault on localhost](http://localhost:3000). Sign in with the seeded demo account or create an account from the sign-in screen. The sidebar’s storage panel opens the full breakdown. Press Ctrl+K or Cmd+K to focus search.
-
-The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough) and test a resumable transfer with the [multipart walkthrough](docs/api.md#resume-walkthrough).
+Sign in as `demo@example.test` with the configured demo password. The seed adds two sample folders. Press Ctrl+K or Cmd+K to focus search. The [local API walkthrough](docs/api.md#local-auth-walkthrough) and [multipart walkthrough](docs/api.md#resume-walkthrough) show the same workflows over HTTP.
 
 In a writable folder, choose **Upload files** or drop files into the workspace. Open a live file to view its preview, details, versions, and activity. Use **Share** in the item menu to manage people and links. The [dashboard design guide](docs/dashboard-design.md) describes the screens and a manual walkthrough. Run `bun run build:web` to produce the web build.
+
+Run `bun run check` for lint, type checks, and unit tests. With Compose running, use `bun run test:e2e` for upload recovery, version restore, share revocation, and thumbnail generation. Run `bun run test:integration` with the host connection variables filled in to exercise the infrastructure suites. [Testing commands and prerequisites](docs/operations.md#testing-and-troubleshooting)
 
 ## Milestones
 
@@ -85,11 +81,12 @@ In a writable folder, choose **Upload files** or drop files into the workspace. 
 - [x] Phase 7. Background processing and garbage collection
 - [x] Phase 8. Dashboard, drive views, and responsive UI
 - [x] Phase 9. Upload manager, version history, previews, and sharing interfaces
-- [ ] Phase 10. Audit, performance, full-stack Compose, and end-to-end verification
+- [x] Phase 10. Dashboard audit, standalone web build, full-stack Compose, and end-to-end smoke scenario
+- [ ] Live Docker and interactive browser verification on a host with Docker and browser access
 
 ## Documentation
 
-- [Architecture plan](docs/architecture.md)
+- [Architecture](docs/architecture.md)
 - [HTTP API](docs/api.md)
 - [Technology and module map](docs/tech-and-module-map.md)
 - [Database schema and migrations](docs/database.md)
