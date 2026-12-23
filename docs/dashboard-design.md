@@ -1,49 +1,52 @@
-# CloudVault dashboard design plan
+# CloudVault dashboard design
 
-The dashboard is the working surface for finding files, organizing folders, and managing transfers. The supplied [Dribbble shot](https://dribbble.com/shots/26396125-CloudVault-Cloud-Storage-Dashboard-UI) and its companion image were inaccessible during planning. This direction follows the dashboard structure in the brief. The visual values below are proposed CloudVault tokens.
+The dashboard is a working surface for finding and organizing files. The supplied [Dribbble shot](https://dribbble.com/shots/26396125-CloudVault-Cloud-Storage-Dashboard-UI) and companion image were inaccessible. The dashboard follows the layout in the project brief and the CloudVault palette established during planning.
 
-## Layout
+## Layout and behavior
 
 ```text
 ┌───────────────┬──────────────────────────────────────────────┐
-│ CloudVault    │ Search files                     Account   │
+│ CloudVault    │ Search files and folders          Account   │
 │ My Drive      ├──────────────────────────────────────────────┤
-│ Recent        │ My Drive / Projects               Upload   │
-│ Starred       │ Recent files                                 │
-│ Shared with me│ [file]    [file]    [file]                    │
-│ Trash         │ Files                 Filter   Sort   View  │
-│ Uploads       │ Name                       Size    Modified │
-│               │ [folder] Design                              │
-│ 1.2 GB of 5 GB│ [file]   Brief.pdf                           │
-│ [quota meter] │                        [ Uploads   2 active ]│
+│ Recent        │ My Drive                         New folder │
+│ Starred       │ Quick access                                │
+│ Shared with me│ [recent folder]    [file]    [file]          │
+│ Trash         │ Files and folders           Sort    View    │
+│ Activity      │ [All items] [Folders] [Images] [Documents]   │
+│               │ Name               Type       Modified Size │
+│ Storage       │ [folder] Brand assets                        │
+│ [quota meter] │ [file]   Launch brief.pdf                     │
 └───────────────┴──────────────────────────────────────────────┘
 ```
 
-The active destination, breadcrumb, and first column share one leading edge. Recent files get a shallow row of quick-access cards above the file browser. The current browser view owns the content area and keeps selection, sorting, and permissions visible. The segmented quota meter and the upload manager share category labels and exact counts. The manager shows which parts have arrived and how to resume a paused upload.
+- The sidebar groups drive destinations and ends with a segmented storage meter. Its segments use the same file categories as the list and open a full breakdown of used, reserved, history, available, and Trash bytes.
+- The search field searches all accessible files and folders. Ctrl+K and Cmd+K focus the field. A folder breadcrumb is limited to the hierarchy the current account is authorized to see.
+- Quick access uses recent API items. The browser supports grid or list layout, sort order, type filters, selection, and keyset pagination. The URL preserves the current browsing state. Role labels explain access on shared items.
+- Native dialogs handle rename, move, copy, and permanent deletion. File details expose the full name and current download. A single Move to Trash action offers Undo. Activity displays user, collaborator, and worker actions with dates.
+- At narrow widths the sidebar becomes a modal drawer, the recent cards stack, and the table keeps name, selection, and actions visible. Secondary file metadata moves beneath the name. Each overlay contains its own scrolling.
 
-On narrow screens the sidebar moves into an accessible navigation dialog, file rows prioritize name and actions, and preview and sharing dialogs expand to fit the viewport. The upload manager collapses to a status control and expands into a scroll-contained sheet. Use logical properties, a shared 4px spacing base, flexible text tracks, and a detail view for full filenames. Group related controls more tightly than adjacent sections.
+Phase 9 extends this shell with resumable uploads, rich file previews, version history, and sharing controls.
 
-## Proposed visual tokens
+## Visual tokens
 
-Use Geist with a system sans-serif fallback. Start with a 13px metadata role, 14px control role, 16px body role, and 20px and 28px heading roles. Give mobile form inputs at least 16px. Use tabular figures for sizes, quota, transfer rates, and ETA. Align numeric table cells consistently. Keep filename text selectable and readable in mixed text directions.
+Geist is served locally. The type scale uses 13px metadata, 14–16px controls, 20px section headings, and a page title that scales from 28px to 38px. Storage usage, dates, and file sizes use tabular figures. Long names can be opened in the details dialog.
 
-| Role | Proposed value | Use |
+| Role | Light | Dark |
 | --- | --- | --- |
-| Canvas | `#F4F6F4` | Navigation and app background |
-| Surface | `#FFFFFF` | File browser and raised panels |
-| Text | `#182723` | Names and primary content |
-| Secondary text | `#51675F` | Metadata and helper text |
-| Action and focus | `#176458` | Upload action, selection cues and focus indicators |
-| Decorative divider | `#D8E2DD` | Quiet dividers between rows |
+| Canvas | `#F6F8F5` | `#101913` |
+| Navigation surface | `#EEF3EE` | `#15221B` |
+| Content surface | `#FFFFFF` | `#1B2921` |
+| Primary text | `#192C22` | `#E4EEE7` |
+| Secondary text | `#506459` | `#A8BDAD` |
+| Primary action | `#256248` | `#A9D5B8` |
+| Focus indicator | `#217153` | `#A6E3BC` |
 
-The declared text pairs measure 14.29:1 and 15.52:1 for primary text on canvas and surface, and 5.60:1 and 6.08:1 for secondary text. White on the action fill measures 7.00:1, and the action color against the canvas measures 6.44:1. Control boundaries and theme variants will be measured in the rendered UI. File-type accents and statuses will also carry a label or icon. The dark theme should remap semantic roles to lighter elevated surfaces and lower-chroma accents, with contrast verified again in that theme.
+The system theme applies until an appearance is chosen. Dark mode uses progressively lighter surfaces for raised UI and lighter, lower-chroma accents for controls. Reduced-motion settings disable the dialog entrance and press scale. The 4px spacing base, control and card radii, and semantic light and dark values are defined in [globals.css](../apps/web/src/app/globals.css).
 
-Use restrained radii, one consistent stroke icon family, structural dividers around dense information, and depth on floating overlays. Keep frequent actions immediate. Use short drawer transitions to orient users, static status cues alongside motion, and a reduced-motion alternative.
+Declared token contrast measured 14.74:1 and 12.76:1 for primary text on the content surface, 5.94:1 and 9.01:1 for secondary text on the canvas, and 7.19:1 and 8.79:1 for the primary action label. Focus indicators on the content surface measured 5.91:1 and 10.34:1. Control borders against the search field surface measured 3.36:1 and 4.72:1. Values are listed in light and dark order.
 
-## Behavior and review
+## Preview and verification
 
-- Every upload starts with either the file picker or drag and drop. The manager announces meaningful milestones through a persistent live region and exposes pause, resume, retry, and cancel controls.
-- Use native links, buttons, form controls, landmarks, and modal dialogs where possible. Preserve focus on modal close, show keyboard focus, and expose a keyboard path to all file actions.
-- Give skeleton, empty, filtered-empty, permission-denied, and failed views separate copy. Use “Move to Trash” for reversible removal and “Delete permanently” for the destructive confirmation. Keep action labels stable through success and error states.
-- Keep private fetches server-side where practical. Put search, sorting, and filters in the URL, isolate client state around interactive controls, and load heavy preview renderers when opened. Establish a build and route baseline before tuning.
-- During dashboard verification, inspect rendered states at 320px, 768px, 1024px, and 1440px, at 200% zoom, and with keyboard, screen reader, reduced motion, and both appearances. Review findings in order of user impact and use rendered evidence for visual claims.
+Start the API and run `bun run dev:web`, then open [the dashboard](http://localhost:3000). Sign in with the seeded local account. Switching to grid, opening a nested folder, and visiting Storage show the file, hierarchy, and usage layouts. Use the theme control to inspect both appearances.
+
+The production Webpack build verified all App Router routes. A request-injection fixture exercised the built sign-in, registration, list, grid, search, nested folder, activity, and storage pages. It verified that a request without a session redirects to sign-in. The fixture supplied API responses. Markup tests cover form labels, viewer actions, quota semantics, and link state. A separate check invoked the built API proxy and verified login cookie forwarding and request-size enforcement. Browser screenshots, pointer and keyboard behavior, screen-reader announcements, and zoom remain unverified in the restricted session because Chromium and Firefox could not start and the local server could not bind a port.

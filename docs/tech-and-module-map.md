@@ -1,13 +1,13 @@
 # Technology and module map
 
-This map tracks components implemented through Phase 7 and the boundaries established for later work.
+This map tracks components implemented through Phase 8 and the boundaries established for later work.
 
 ## Workspace packages
 
 | Workspace | What and why | Where |
 | --- | --- | --- |
 | `apps/api` | Fastify on Bun serves REST, checks origins, normalizes errors, and logs requests. | [Server bootstrap](../apps/api/src/server.ts) · [HTTP application](../apps/api/src/app.ts) · [Authentication](../apps/api/src/auth.ts) · [Drive routes](../apps/api/src/drive.ts) · [Upload routes](../apps/api/src/upload-routes.ts) · [Version routes](../apps/api/src/version-routes.ts) · [Share routes](../apps/api/src/share-routes.ts) · [Share service](../apps/api/src/share-service.ts) |
-| `apps/web` | Workspace reserved for the Next.js file browser and upload UX. | [Manifest](../apps/web/package.json) |
+| `apps/web` | Next.js App Router dashboard with account screens, server-fetched drive views, native dialogs, storage usage, and responsive styling. | [Manifest](../apps/web/package.json) · [Drive route](../apps/web/src/app/drive/page.tsx) · [Drive shell](../apps/web/src/app/drive/layout.tsx) · [Theme and styles](../apps/web/src/app/globals.css) |
 | `apps/worker` | Bun process that starts BullMQ consumers, publishes dispatches, processes blobs, and reclaims storage. | [Bootstrap](../apps/worker/src/server.ts) · [Config](../apps/worker/src/config.ts) · [File jobs](../apps/worker/src/processing.ts) · [Maintenance jobs](../apps/worker/src/maintenance.ts) |
 | `packages/shared` | Browser-safe Zod schemas, DTOs, and error contracts. | [Auth schemas](../packages/shared/src/auth.ts) · [Share and quota contracts](../packages/shared/src/sharing.ts) · [Error codes](../packages/shared/src/errors.ts) |
 | `packages/db` | Postgres.js provides typed queries. Numbered SQL owns schema changes. | [Connection](../packages/db/src/database.ts) · [User queries](../packages/db/src/users.ts) · [Migrations](../packages/db/src/migrate.ts) · [Drive queries](../packages/db/src/drive/items.ts) · [Drive mutations](../packages/db/src/drive/mutations.ts) |
@@ -22,6 +22,8 @@ This map tracks components implemented through Phase 7 and the boundaries establ
 | Redis and Bun RedisClient | Expiring login sessions, atomic request counters, and readiness. | [Compose](../docker-compose.yml) · [Redis adapter](../apps/api/src/server.ts) · [Session and limiter scripts](../apps/api/src/security-store.ts) |
 | BullMQ and ioredis | Retriable jobs, durable scheduling, queue statistics, and worker Redis connections. | [Queue setup](../packages/jobs/src/queues.ts) · [Schedulers](../apps/worker/src/server.ts) · [Queue stats endpoint](../apps/api/src/app.ts) |
 | Sharp and libvips | Bounded raster metadata and WebP conversion in the worker process. | [File processor](../apps/worker/src/processing.ts) · [Worker dependencies](../apps/worker/package.json) |
+| React and Next.js | Server Components render private lists. Client components manage user actions. Route Handlers forward same-origin browser API traffic in development. | [Server API client](../apps/web/src/lib/server-api.ts) · [Browser client](../apps/web/src/lib/http.ts) · [Next.js configuration](../apps/web/next.config.ts) |
+| Tailwind CSS, PostCSS, Geist, and Lucide | Base CSS and utilities, semantic theme tokens, a local variable font, and a shared line icon set. | [PostCSS setup](../apps/web/postcss.config.mjs) · [Global styles](../apps/web/src/app/globals.css) · [File icons](../apps/web/src/components/file-visual.tsx) |
 | MinIO | Local private S3-compatible object store. | [Compose](../docker-compose.yml) · [Image build](../docker/minio/Dockerfile) |
 | MinIO init job | Creates the local private bucket and applies the anonymous access policy. | [Init script](../docker/minio/init.sh) |
 | Bun Argon2id | Hashes and verifies account and optional share passwords with a per-process concurrency limit. | [Password service](../apps/api/src/passwords.ts) · [Share service](../apps/api/src/share-service.ts) · [Local seed](../packages/db/src/seed.ts) |
@@ -41,6 +43,7 @@ This map tracks components implemented through Phase 7 and the boundaries establ
 | `pg_trgm` | Indexes case-insensitive filename substring search. | [Drive migration](../packages/db/migrations/0002_drive.sql) · [Drive queries](../packages/db/src/drive/items.ts) |
 | `schema_migrations` | Ordered, checksummed PostgreSQL migration ledger. | [Migration runner](../packages/db/src/migrate.ts) |
 | `cloudvault:session:{sha256(token)}` | User ID with an absolute Redis TTL. Only the browser holds the original credential. | [Auth store](../apps/api/src/security-store.ts) |
+| `cloudvault_theme` | Browser appearance preference cookie. The system color preference applies before an explicit choice. | [Theme state](../apps/web/src/lib/theme.ts) · [Appearance control](../apps/web/src/components/theme-toggle.tsx) |
 | `cloudvault:rate:auth:register:ip:{digest}` | Registration attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:auth:login:ip:{digest}` | Login attempts per connection address. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |
 | `cloudvault:rate:auth:login:email:{digest}` | Login attempts per address and normalized email. | [Auth routes](../apps/api/src/auth.ts) · [Atomic counter](../apps/api/src/security-store.ts) |

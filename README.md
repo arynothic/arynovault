@@ -2,7 +2,7 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 7** adds a BullMQ worker that verifies uploads, generates WebP thumbnails, and reclaims expired storage. An authenticated queue endpoint reports active, delayed, and failed work.
+**Phase 8** adds the CloudVault web dashboard, account screens, a live storage breakdown, and grid and list browsing. Use the same API account to open My Drive, Recent, Starred, Shared with me, Trash, and Activity.
 
 ## Engineering highlights
 
@@ -67,9 +67,11 @@ bun run dev:api
 
 Run `bun run dev:worker` in a second terminal using the same `.env`. The worker and API share PostgreSQL, Redis, and object storage. See [worker operations](docs/operations.md#worker-operations) for schedules, retention settings, and failure inspection.
 
+Run `bun run dev:web` in a third terminal and open [CloudVault on localhost](http://localhost:3000). Sign in with the seeded demo account or create an account from the sign-in screen. The sidebar’s storage panel opens the full breakdown. Press Ctrl+K or Cmd+K to focus search.
+
 The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough) and test a resumable transfer with the [multipart walkthrough](docs/api.md#resume-walkthrough).
 
-Screenshots will be added when the dashboard runs against real API data. The [dashboard design plan](docs/dashboard-design.md) describes the intended layout and interaction states.
+The [dashboard design guide](docs/dashboard-design.md) describes the interface and how to preview it. Run `bun run build:web` to produce the web build.
 
 ## Milestones
 
@@ -81,7 +83,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [x] Phase 5. Immutable versions, downloads, and previews
 - [x] Phase 6. Sharing, permissions, and quota breakdown
 - [x] Phase 7. Background processing and garbage collection
-- [ ] Phase 8. Dashboard, drive views, and responsive UI
+- [x] Phase 8. Dashboard, drive views, and responsive UI
 - [ ] Phase 9. Upload manager, version history, previews, and sharing interfaces
 - [ ] Phase 10. Audit, performance, full-stack Compose, and end-to-end verification
 
@@ -92,7 +94,7 @@ Screenshots will be added when the dashboard runs against real API data. The [da
 - [Technology and module map](docs/tech-and-module-map.md)
 - [Database schema and migrations](docs/database.md)
 - [Local operations and S3 setup](docs/operations.md)
-- [Dashboard design plan](docs/dashboard-design.md)
+- [Dashboard design guide](docs/dashboard-design.md)
 - [ADR 001 · Direct multipart uploads](docs/adr/001-direct-presigned-multipart-uploads.md)
 - [ADR 002 · Immutable versions and restores](docs/adr/002-immutable-version-object-keys-and-restore-strategy.md)
 - [ADR 003 · Quota reservation and locking](docs/adr/003-quota-reservation-and-locking.md)

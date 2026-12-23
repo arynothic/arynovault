@@ -34,6 +34,12 @@ Run `bun run dev:api` from the repository root after applying the database migra
 
 Serve the production UI and API through the same HTTPS ingress. Set `NODE_ENV=production` for Secure host-only session cookies. When using a reverse proxy, set `API_TRUSTED_PROXIES` to the ingress addresses or CIDRs and restrict direct access to the backend. The API treats the connection address as the client address by default. Set `API_ALLOWED_ORIGINS` only when overriding the `WEB_ORIGIN` default, and include every trusted browser origin.
 
+## Web runtime
+
+Run `bun run dev:web` from the repository root with the API running. Open [localhost on port 3000](http://localhost:3000) so browser requests use the origin in `.env.example`. Set `WEB_API_ORIGIN` to an HTTP or HTTPS origin reachable from the web process. It defaults to `http://127.0.0.1:3001`.
+
+Build with `bun run build:web` and serve with `bun run --cwd apps/web start`. `bun run build:web --webpack` uses the alternate Next.js compiler if the environment restricts Turbopack’s local worker connections. The dashboard reads private data on the server and browsers use relative `/api/v1/` paths. Route `/api/v1/` to Fastify at production ingress to preserve request IPs. The local Next.js proxy forwards cookies and the browser origin. It omits client-supplied forwarding headers, and the API rate-limits by the connection address unless it receives trusted ingress headers. [Next.js Route Handlers](https://nextjs.org/docs/app/guides/backend-for-frontend)
+
 Auth counters use fixed windows with a first-attempt expiry. Registration and login limit attempts per connection address. Login also limits by address and normalized email. Redis creates or expires counters atomically, and the API returns `Retry-After` on rejection. A session has an absolute Redis TTL, and current-user requests leave that TTL intact. [Redis rate limit pattern](https://redis.io/docs/latest/commands/incr/#pattern-rate-limiter) · [Cookie configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies)
 
 ## Bucket and CORS
@@ -65,6 +71,7 @@ Apply a bucket CORS rule with the real application origin and the headers used b
 | Variable | Purpose |
 | --- | --- |
 | `WEB_ORIGIN` | Browser origin used for local MinIO CORS. Defaults to `http://localhost:3000`. |
+| `WEB_API_ORIGIN` | Server-only API origin requested by Next.js. Defaults to `http://127.0.0.1:3001`. |
 | `NODE_ENV` | `production` enables HTTPS-only origins, Secure cookies, and HSTS. Defaults to `development`. |
 | `API_HOST`, `API_PORT` | API bind address and port. Defaults are `127.0.0.1` and `3001`. |
 | `API_LOG_LEVEL` | JSON log level. Defaults to `info`. |

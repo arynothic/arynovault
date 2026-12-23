@@ -1,6 +1,6 @@
 # Architecture plan
 
-This document describes the target system and the pieces built through Phase 7. The API implements identity, drive metadata, resumable uploads, immutable versions, collaborator access, share links, and storage usage. A separate worker processes versions and maintains storage through BullMQ.
+This document describes the target system and the pieces built through Phase 8. The Next.js dashboard uses the API for identity, drive metadata, current downloads, and storage usage. The API also implements resumable uploads, immutable versions, and sharing. A separate worker processes versions and maintains storage through BullMQ.
 
 ```mermaid
 flowchart TD
@@ -38,6 +38,12 @@ flowchart TD
 ## Local infrastructure
 
 Docker Compose provides persistent PostgreSQL, Redis, and MinIO services with health checks. A one-shot init job provisions the private MinIO bucket. PostgreSQL applies checked-in SQL under a migration lock, and the S3 client separates the service endpoint from the browser signing endpoint. [Database schema and migrations](database.md) · [Environment and Compose topology](operations.md)
+
+## Web dashboard
+
+The App Router renders private lists on the server. It reads CloudVault’s HTTP-only session cookie and passes it to the configured `WEB_API_ORIGIN`. The API authenticates the cookie and authorizes each read. The web application uses request-scoped memoization for the current user and quota and `Cache-Control: no-store` for private data. Folder contents, breadcrumbs, and the active folder grant load in parallel. The root drive also queries a small recent-items page for Quick access.
+
+Browser actions call the same-origin `/api/v1/` route. For local development, a Next.js Route Handler forwards the request to the configured API and returns the session cookie. It preserves the browser’s origin so Fastify can enforce the origin allowlist. Production ingress can serve the API path directly and the web path through Next.js. Search, folder, filter, sort, layout, and pagination state live in the URL. Client components handle selection, menus, dialogs, theme changes, and mutations. [Next.js backend-for-frontend guide](https://nextjs.org/docs/app/guides/backend-for-frontend) · [Dashboard design guide](dashboard-design.md)
 
 ## Authentication and authorization
 
