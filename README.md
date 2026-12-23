@@ -2,11 +2,11 @@
 
 CloudVault is a distributed file storage project with a Google Drive–inspired workspace. It is designed to demonstrate direct, resumable uploads, immutable file versions, transactional quotas, and recoverable background processing.
 
-**Phase 8** adds the CloudVault web dashboard, account screens, a live storage breakdown, and grid and list browsing. Use the same API account to open My Drive, Recent, Starred, Shared with me, Trash, and Activity.
+**Phase 9** connects the web dashboard to resumable multipart uploads, file previews, version history and restores, and public or private sharing. Sign in to browse My Drive, Recent, Starred, Shared with me, Trash, and Activity.
 
 ## Engineering highlights
 
-- **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received, so reselecting a file after a refresh can resume at the first missing part.
+- **Resumable multipart uploads.** The browser sends chunks directly to object storage. PostgreSQL records upload sessions and S3 lists the parts it has received. After refreshing, reselect the original file to send only missing parts.
 - **Immutable versions.** Every version has its own object key. Restoring a historical version copies its bytes into a new latest version and leaves the original history intact. Current and historical bytes are reported separately.
 - **Atomic quota enforcement.** The owner’s PostgreSQL row serializes reservations, completion, and reclamation. Trash and history count toward usage until purged.
 - **Scoped sharing.** Direct grants can override inherited folder access. Owners can issue public or collaborator-only links with expiration, password protection, and download controls.
@@ -71,7 +71,7 @@ Run `bun run dev:web` in a third terminal and open [CloudVault on localhost](htt
 
 The local demo email is `demo@example.test`. For an isolated demo, set `DEMO_PASSWORD=cloudvault-demo-local` before seeding. The seed uses the value supplied in your environment and creates the account and two sample folders. Sign in through the [local API walkthrough](docs/api.md#local-auth-walkthrough) and test a resumable transfer with the [multipart walkthrough](docs/api.md#resume-walkthrough).
 
-The [dashboard design guide](docs/dashboard-design.md) describes the interface and how to preview it. Run `bun run build:web` to produce the web build.
+In a writable folder, choose **Upload files** or drop files into the workspace. Open a live file to view its preview, details, versions, and activity. Use **Share** in the item menu to manage people and links. The [dashboard design guide](docs/dashboard-design.md) describes the screens and a manual walkthrough. Run `bun run build:web` to produce the web build.
 
 ## Milestones
 
@@ -84,7 +84,7 @@ The [dashboard design guide](docs/dashboard-design.md) describes the interface a
 - [x] Phase 6. Sharing, permissions, and quota breakdown
 - [x] Phase 7. Background processing and garbage collection
 - [x] Phase 8. Dashboard, drive views, and responsive UI
-- [ ] Phase 9. Upload manager, version history, previews, and sharing interfaces
+- [x] Phase 9. Upload manager, version history, previews, and sharing interfaces
 - [ ] Phase 10. Audit, performance, full-stack Compose, and end-to-end verification
 
 ## Documentation

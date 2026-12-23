@@ -6,6 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "CloudVault", template: "%s | CloudVault" },
   description: "Browse, organize, and share files in CloudVault.",
+  referrer: "no-referrer",
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

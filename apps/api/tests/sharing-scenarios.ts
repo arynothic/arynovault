@@ -101,6 +101,11 @@ export async function verifySharing(database: Database, fixture: VersionFixture,
 
   const first = await publish(20);
   const latest = await publish(30, first.fileId);
+  const fileActivity = await drive.itemActivity(viewer, first.fileId, { limit: 10 });
+  expect(fileActivity.items.map(({ action }) => action)).toEqual(["version_uploaded", "file_uploaded"]);
+  expect(fileActivity.items[0]).toMatchObject({ actor: "member", versionNumber: 2 });
+  expect(Object.keys(fileActivity.items[0] ?? {})).not.toContain("actorId");
+  await expect(drive.itemActivity(outsider, first.fileId, { limit: 10 })).rejects.toMatchObject({ code: "NOT_FOUND" });
   const history = await versions.list(viewer, first.fileId, { limit: 10 });
   expect(history.items.map(({ uploaderId }) => uploaderId)).toEqual([editor, editor]);
   expect((await versions.download(viewer, first.fileId, first.versionId)).version.id).toBe(first.versionId);

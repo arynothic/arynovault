@@ -79,13 +79,14 @@ The counts reflect jobs currently retained in Redis. `GET /api/v1/jobs/stats` re
 
 ## Drive items and folders
 
-All drive routes require a valid session. The item owner has full access. Viewers can read and star accessible items for themselves. Editors can also create in a shared folder, rename, move, copy folder trees, trash, and restore. A collaborator move requires editor access to the item and both parent folders within the same drive. Permanent deletion requires the owner. Activity is scoped to the signed-in user's own drive and records collaborator actions against it.
+All drive routes require a valid session. The item owner has full access. Viewers can read and star accessible items for themselves. Editors can also create in a shared folder, rename, move, copy folder trees, trash, and restore. A collaborator move requires editor access to the item and both parent folders within the same drive. Permanent deletion requires the owner. The drive-wide activity feed is scoped to the signed-in user's own drive and records collaborator actions against it.
 
 | Method and route | Request | Success |
 | --- | --- | --- |
 | `GET /api/v1/drive/items` | Optional `view`, `parentId`, `sort`, `order`, `type`, `limit`, and `cursor` query parameters | `200 { items, nextCursor }` |
 | `GET /api/v1/drive/items/:itemId` | Live item UUID | `200 { item }` |
 | `GET /api/v1/drive/items/:itemId/breadcrumbs` | Live item UUID | `200 { items: [{ id, name, kind }, ...] }`, ordered from the top-level item to the selected item |
+| `GET /api/v1/drive/items/:itemId/activity` | Live item UUID, optional `limit` and `cursor`. Viewer or higher. | `200 { items, nextCursor }` for the item. Each event has `id`, `actor` (`you`, `member`, or `system`), `action`, `versionNumber` (nullable), and `occurredAt`. |
 | `POST /api/v1/drive/folders` | `{ name, parentId? }`. A null or omitted parent is the drive root. | `201 { item }` |
 | `PATCH /api/v1/drive/items/:itemId` | One or more of `{ name?, parentId?, starred? }`. Set `parentId` to null to move to the root. | `200 { item }` |
 | `DELETE /api/v1/drive/items/:itemId` | Item UUID | `204`; moves the item to Trash |
@@ -100,6 +101,8 @@ The list endpoint defaults to top-level `view=folder` in the signed-in user's dr
 Each drive item includes `id`, `ownerId`, `permission` (`owner`, `editor`, or `viewer`), `parentId`, `name`, `kind`, `type`, `mimeType`, `sizeBytes`, `starred`, `createdAt`, `updatedAt`, and `trashedAt`. Breadcrumbs begin at the highest accessible shared ancestor for collaborators. Sizes use decimal strings to preserve exact byte counts. A folder or a file with unknown size has a null `sizeBytes` and sorts as zero. Timestamps are ISO UTC strings.
 
 Use the returned `nextCursor` with the same view, filters, and sort. Null means the current page is the last. Cursors preserve exact PostgreSQL sort values and use the item UUID to break ties. Lists read the current drive on each request, so an item that changes its sort value between requests can move to another page.
+
+The per-item activity endpoint exposes the item's creation, rename, move, upload, version, and Trash events. It uses a cursor scoped to the actor and item. Inaccessible items return `404 NOT_FOUND`.
 
 | Status | Drive error | Meaning |
 | --- | --- | --- |

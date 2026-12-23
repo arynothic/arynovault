@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { emailSchema } from "./auth";
 import { itemIdSchema } from "./drive";
+import type { ObjectAccess, PreviewKind } from "./versions";
 
 export type DriveRole = "owner" | "editor" | "viewer";
 export const collaboratorRoleSchema = z.enum(["viewer", "editor"]);
@@ -48,6 +49,25 @@ export interface ShareLink {
   expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+}
+
+interface SharedItemSummary {
+  id: string;
+  name: string;
+  kind: "folder" | "file";
+  type: string;
+  sizeBytes: string | null;
+}
+
+export interface ShareRedemption {
+  item: SharedItemSummary & { parentId: string | null; mimeType: string | null };
+  scope: ShareScope;
+  children: SharedItemSummary[];
+  nextAfter: string | null;
+  kind?: PreviewKind;
+  version?: { id: string; sizeBytes: string; mimeType: string };
+  access?: ObjectAccess | null;
+  truncated?: boolean;
 }
 
 export interface QuotaBreakdown {

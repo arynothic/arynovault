@@ -37,9 +37,11 @@ async function forward(request: Request, { params }: { params: Promise<{ segment
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
-    const upstream = await fetch(`${apiOrigin()}/api/v1/${segments.join("/")}${new URL(request.url).search}`, {
+    const resource = segments.join("/");
+    const restoreBatch = request.method === "POST" && /^files\/[^/]+\/versions\/[^/]+\/restore$/.test(resource);
+    const upstream = await fetch(`${apiOrigin()}/api/v1/${resource}${new URL(request.url).search}`, {
       method: request.method, headers, cache: "no-store", redirect: "manual",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(restoreBatch ? 135_000 : 60_000)]),
       ...(body === undefined ? {} : { body }),
     });
 

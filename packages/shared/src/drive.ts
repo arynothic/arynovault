@@ -83,6 +83,14 @@ export interface ActivityEvent {
   occurredAt: string;
 }
 
+export interface ItemActivityEvent {
+  id: string;
+  actor: "you" | "member" | "system";
+  action: ActivityEvent["action"];
+  versionNumber: number | null;
+  occurredAt: string;
+}
+
 export interface CursorPage<T> {
   items: T[];
   nextCursor: string | null;

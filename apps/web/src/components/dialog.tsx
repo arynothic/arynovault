@@ -3,12 +3,13 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export function Modal({ title, children, close, busy = false, drawer = false }: {
+export function Modal({ title, children, close, busy = false, drawer = false, wide = false }: {
   title: string;
   children: ReactNode;
   close(): void;
   busy?: boolean;
   drawer?: boolean;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -27,7 +28,7 @@ export function Modal({ title, children, close, busy = false, drawer = false }: 
   }, []);
 
   return (
-    <dialog ref={ref} className={`modal${drawer ? " modal-drawer" : ""}`} aria-labelledby={titleId} onCancel={(event) => {
+    <dialog ref={ref} className={`modal${drawer ? " modal-drawer" : ""}${wide ? " modal-wide" : ""}`} aria-labelledby={titleId} onCancel={(event) => {
       event.preventDefault();
       if (!busy) close();
     }}>

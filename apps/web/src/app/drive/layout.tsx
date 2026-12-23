@@ -5,6 +5,7 @@ import { MobileNavigation, Navigation } from "../../components/navigation";
 import { StorageSummary } from "../../components/storage";
 import { ThemeToggle } from "../../components/theme-toggle";
 import { AccountMenu, DriveLocationFocus, SearchBox } from "../../components/topbar";
+import { RecoveryBanner, UploadProvider, UploadsShortcut } from "../../components/uploads/upload-provider";
 import { getQuota } from "../../lib/drive-data";
 import { requireUser } from "../../lib/server-api";
 import { appearance } from "../../lib/theme";
@@ -16,7 +17,7 @@ async function SideStorage({ mobile = false }: { mobile?: boolean }) {
 
 export default async function DriveLayout({ children }: { children: ReactNode }) {
   const [user, theme] = await Promise.all([requireUser(), appearance()]);
-  return <div className="app-shell">
+  return <UploadProvider key={user.id} actorId={user.id}><div className="app-shell">
     <a href="#main-content" className="skip-link">Skip to content</a>
     <aside className="app-sidebar" aria-label="Workspace">
       <Link href="/drive" className="brand-link" aria-label="CloudVault home"><Brand /></Link>
@@ -30,9 +31,9 @@ export default async function DriveLayout({ children }: { children: ReactNode })
         <Suspense fallback={<MobileNavigation quota={null} />}><SideStorage mobile /></Suspense>
         <Suspense fallback={<div className="search-skeleton" aria-hidden="true" />}><SearchBox /></Suspense>
         <Suspense><DriveLocationFocus /></Suspense>
-        <div className="header-actions"><ThemeToggle initial={theme} /><AccountMenu user={user} /></div>
+        <div className="header-actions"><UploadsShortcut /><ThemeToggle initial={theme} /><AccountMenu user={user} /></div>
       </header>
-      <main id="main-content" className="drive-main" tabIndex={-1}>{children}</main>
+      <main id="main-content" className="drive-main" tabIndex={-1}><RecoveryBanner />{children}</main>
     </div>
-  </div>;
+  </div></UploadProvider>;
 }

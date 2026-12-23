@@ -48,6 +48,8 @@ The local MinIO server uses `WEB_ORIGIN` as its CORS origin allowlist. Its CORS 
 
 The app can use an internal S3 endpoint for control operations and a separate public origin for browser signing. For an API container, set `S3_ENDPOINT=http://minio:9000` and `S3_PUBLIC_ENDPOINT=http://localhost:9000`. Use the actual Docker-published port in the browser origin. The signing client includes that browser host in the signature.
 
+Text previews use direct `GET` requests and may send a signed single-byte-range header. Expose `ETag` on multipart PUT responses and permit `Range` on browser reads. Serve storage on an origin distinct from the app. [S3 CORS elements](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html)
+
 ### AWS S3
 
 Provision a private bucket with Block Public Access enabled and grant the application's workload role only the bucket and object actions it needs. Set `S3_BUCKET` and `AWS_REGION`, clear both S3 endpoint overrides, and set `S3_FORCE_PATH_STYLE=false`. The AWS SDK uses its default credential chain. AWS credentials should come from the deployed workload identity.
@@ -128,13 +130,21 @@ Presigned parts bind `Content-Length`. Clients send a Blob of the returned size 
 
 A repeated init with the same UUID can adopt a multipart upload created before a connection failure. If a completion times out, retry the same session ID. An object that already exists is verified by metadata and size before publishing its version. If cleanup fails, the reservation is retained while the session is aborting. Retrying DELETE completes the cleanup. Use the provider’s incomplete-multipart lifecycle rule as a storage-side safeguard. Run `bun run uploads:reap` for a manual batch of up to 20 expired uploads. The worker schedules the same reaper routine for uploads and restores. [AWS incomplete upload lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)
 
+### Browser recovery
+
+Keep browser storage enabled for the app origin. After a pause or reload, select the original local file under **Uploads**. Files queued before a refresh also need to be selected again. Use **Cancel upload** to release a reservation through the API. The worker reaper releases expired reservations when the browser cannot complete cancellation.
+
 ## Version operations
 
 Apply the version migration before deploying the API. Version restores require source read permission and write access to the new object key. Large copies also require the multipart permissions listed above. Copies are server-side, and the API sees only metadata. Keep the browser-facing S3 origin available for direct downloads and byte-range reads. Use a separate HTTPS storage origin for production previews. The browser can use the text-preview range supplied in the preview response. [AWS S3 copy operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html) · [AWS S3 GET ranges](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
+The Next.js development proxy allows up to 135 seconds for a restore batch. Set production proxy timeouts to accommodate provider-side copy batches. The browser uses the same request UUID when retrying a restore.
+
 Run `bun run versions:maintain` to retry pending historical object cleanup and expire abandoned restore reservations. The command reports failed record IDs for later retry. The API attempts the provider purge during historical version deletion and returns the pending status if that attempt fails.
 
 ## Sharing operations
+
+Share addresses use `/share#<token>`. Copy the address when you create the link. The web app sends the fragment credential in the redemption JSON body. Private recipients must sign in to an account that already has a grant on the shared item.
 
 Run `bun run db:migrate` before deploying the Phase 6 API. The migration backfills upload actors and moves owner favorites into a per-user table. Stop older API processes before applying it because they read the former `starred_at` column. The bucket stays private for both public and private links. Public links redeem through the API, which signs only the scoped read for the requested object or derivative.
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DriveWorkspace } from "../../components/drive-workspace";
 import { PageLinks } from "../../components/file-browser";
 import { StorageDetails } from "../../components/storage";
+import { activityLabels } from "../../lib/activity";
 import { browseResource, getQuota, loadBrowser, readDriveQuery } from "../../lib/drive-data";
 import { driveHref, locations } from "../../lib/drive-query";
 import { formatDate } from "../../lib/format";
@@ -17,15 +18,6 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
   const query = readDriveQuery(await searchParams);
   return { title: query.q ? "Search results" : locations[query.view] };
 }
-
-const activityLabels: Record<ActivityEvent["action"], string> = {
-  folder_created: "Created folder", item_renamed: "Renamed item", item_moved: "Moved item", item_starred: "Starred item",
-  item_unstarred: "Removed star", item_trashed: "Moved to Trash", item_restored: "Restored item", item_purged: "Permanently deleted item",
-  folder_copied: "Copied folder", folder_purged: "Permanently deleted folder", file_uploaded: "Uploaded file",
-  version_uploaded: "Uploaded new version", version_restored: "Restored version", version_deleted: "Deleted version",
-  collaborator_added: "Added collaborator", collaborator_changed: "Changed collaborator access", collaborator_removed: "Removed collaborator",
-  share_link_created: "Created share link", share_link_revoked: "Revoked share link",
-};
 
 export default async function DrivePage({ searchParams }: PageProps) {
   const [user, input] = await Promise.all([requireUser(), searchParams]);
@@ -52,7 +44,7 @@ export default async function DrivePage({ searchParams }: PageProps) {
 
   try {
     const content = await loadBrowser(query);
-    return <DriveWorkspace key={driveHref(query)} query={query} {...content} />;
+    return <DriveWorkspace key={driveHref(query)} query={query} actorId={user.id} {...content} />;
   } catch (error) {
     if (error instanceof RequestError && (error.status === 404 || error.detail?.code === "INVALID_CURSOR")) {
       const expired = error.detail?.code === "INVALID_CURSOR";

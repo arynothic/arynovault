@@ -148,6 +148,8 @@ The drive-item primary key supports identity lookup. The composite unique key su
 - Folder copy clones visible folders under fresh UUIDs. Permanent deletion requires Trash. The purge transaction blocks active transfers, walks the subtree, records pending object deletion, clears current-version pointers, and removes versions and items. Owners and folders with referenced children use `ON DELETE RESTRICT` so purge handles dependents explicitly.
 - Activity records folder creation, rename, move, owner stars, Trash operations, collaborator grants and changes, link creation and revocation, and version changes. Changes and their audit events commit together. Collaborator events carry the signed-in actor ID. Retention events have a null actor and identify the worker policy as their source. Personal favorites remain private.
 
+Item activity uses the `drive_activity_item_recent_idx` index to page by descending occurrence time and ID. The query checks the current item grant and reads its events in one repeatable-read transaction. It returns event type, timestamp, actor category, and optional version number. Personal stars, collaborator changes, and share-link management stay in the owner's activity feed.
+
 ## Concurrency
 
 Drive mutations lock the affected owner row with `SELECT ... FOR NO KEY UPDATE` before changing the tree. This serializes quota and topology writers while allowing foreign-key checks on users referenced as collaborators. Upload reservations and file publication use the same ordering. The schema enforces counter bounds as a final consistency check. [ADR 003](adr/003-quota-reservation-and-locking.md)

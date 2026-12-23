@@ -45,6 +45,10 @@ The App Router renders private lists on the server. It reads CloudVault’s HTTP
 
 Browser actions call the same-origin `/api/v1/` route. For local development, a Next.js Route Handler forwards the request to the configured API and returns the session cookie. It preserves the browser’s origin so Fastify can enforce the origin allowlist. Production ingress can serve the API path directly and the web path through Next.js. Search, folder, filter, sort, layout, and pagination state live in the URL. Client components handle selection, menus, dialogs, theme changes, and mutations. [Next.js backend-for-frontend guide](https://nextjs.org/docs/app/guides/backend-for-frontend) · [Dashboard design guide](dashboard-design.md)
 
+The client loads the file inspector and sharing settings when opened. The text renderer loads when it has a text asset. The browser streams a capped text range and uses native PDF and media viewers. Preview URLs use a separate browser-facing storage origin and a no-referrer policy. [Next.js lazy loading](https://nextjs.org/docs/app/guides/lazy-loading)
+
+The share page reads the token from a URL fragment and sends it in the redemption JSON body. Private shares carry the fragment through sign-in. The API enforces the current scope at each folder visit and preview or download request. A tab's non-destructive restore request ID survives refresh through session storage.
+
 ## Authentication and authorization
 
 The browser and production API ingress share an origin. Fastify validates browser origins and rejects state-changing requests without an allowed `Origin`. The API uses HTTP-only, Secure, SameSite=Lax cookies in production. Registration writes a PostgreSQL user with a Bun Argon2id hash. A successful login rotates the current browser’s session and stores the digest of the fresh token in Redis with a fixed TTL. Logout removes that Redis record before expiring the cookie.
@@ -114,6 +118,7 @@ sequenceDiagram
     participant S3 as S3 or MinIO
     participant Worker as BullMQ worker
 
+    Browser->>Browser: Save request UUID and local file fingerprint in IndexedDB
     Browser->>API: Init with request UUID and expected size
     API->>Redis: Check initialization rate
     API->>PG: Authorize editor, lock billed owner and reserve quota
@@ -128,6 +133,7 @@ sequenceDiagram
     API->>PG: Reconcile verified part records
     API->>Redis: Cache verified progress
     API-->>Browser: Verified ranges to skip
+    Browser->>S3: PUT any remaining parts
     Browser->>API: Complete after all ranges arrive
     API->>PG: Mark session completing
     API->>S3: Complete sorted parts and HEAD the unique object
@@ -135,6 +141,8 @@ sequenceDiagram
     API-->>Browser: Stable file and version IDs
     PG-->>Worker: Durable outbox for verification and media jobs
 ```
+
+The browser sends one file at a time, with up to three part transfers in parallel. Each part retry requests a fresh presigned URL. IndexedDB stores the actor, request UUID, target, local fingerprint, and chunk plan. It stores metadata only. The local fingerprint matches name, byte size, modification time, media type, and sampled bytes when Web Crypto is available. The worker's checksum covers the full published object. Where Web Locks are available, a per-transfer lock coordinates recovered sessions across tabs. [Browser upload progress](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/upload)
 
 ### Atomic quota reservation
 

@@ -2,13 +2,22 @@
 
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { browserApi, RequestError } from "../lib/http";
+import { sharePath, shareSignIn, shareToken } from "../lib/share-link";
+
+const watchFragment = (callback: () => void) => {
+  window.addEventListener("hashchange", callback);
+  return () => window.removeEventListener("hashchange", callback);
+};
 
 type Field = "displayName" | "email" | "password";
 type FieldErrors = Partial<Record<Field, string>>;
 
 export function AuthForm({ registration = false }: { registration?: boolean }) {
+  const token = useSyncExternalStore(watchFragment, () => shareToken(window.location.hash, true), () => null);
+  const signIn = token ? shareSignIn(token) : "/sign-in";
+  const register = token ? `/register#share=${token}` : "/register";
   const [visible, showPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState(false);
@@ -45,7 +54,7 @@ export function AuthForm({ registration = false }: { registration?: boolean }) {
         accountCreated = true;
       }
       await browserApi("auth/login", { method: "POST", body: { email, password } });
-      window.location.replace("/drive");
+      window.location.replace(token ? sharePath(token) : "/drive");
     } catch (failure) {
       if (accountCreated) setCreated(true);
       else if (failure instanceof RequestError && failure.detail?.code === "EMAIL_IN_USE") {
@@ -76,7 +85,7 @@ export function AuthForm({ registration = false }: { registration?: boolean }) {
   if (created) return (
     <div className="auth-created" role="status">
       <p>Account created. Sign in to open your drive.</p>
-      <Link className="button button-primary" href="/sign-in">Sign in <ArrowRight size={17} aria-hidden="true" /></Link>
+      <Link className="button button-primary" href={signIn}>Sign in <ArrowRight size={17} aria-hidden="true" /></Link>
     </div>
   );
 
@@ -113,7 +122,7 @@ export function AuthForm({ registration = false }: { registration?: boolean }) {
       </button>
       <p className="auth-switch">
         {registration ? "Already have an account?" : "New to CloudVault?"}{" "}
-        <Link href={registration ? "/sign-in" : "/register"}>{registration ? "Sign in" : "Create an account"}</Link>
+        <Link href={registration ? signIn : register}>{registration ? "Sign in" : "Create an account"}</Link>
       </p>
     </form>
   );

@@ -1,4 +1,4 @@
-import type { ActivityEvent, Breadcrumb, DriveItem, DriveListQuery, DrivePageQuery, DriveRole, DriveSearchQuery } from "@cloudvault/shared";
+import type { ActivityEvent, Breadcrumb, DriveItem, DriveListQuery, DrivePageQuery, DriveRole, DriveSearchQuery, ItemActivityEvent } from "@cloudvault/shared";
 import type { TransactionSql } from "postgres";
 import type { Database } from "../database";
 import { requireDriveAccess } from "./access";
@@ -147,6 +147,30 @@ async function scanItems(sql: DriveSql, actorId: string, query: Scan, folderOwne
   return cursorPage(rows, limit, scope, (row) => presentDriveItem(row, row.permission, row.sharedRootId));
 }
 
+const visibleItemActions: ActivityEvent["action"][] = [
+  "folder_created", "folder_copied", "file_uploaded", "version_uploaded", "version_restored", "version_deleted",
+  "item_renamed", "item_moved", "item_restored", "item_trashed",
+];
+
+async function readActivity(sql: DriveSql, ownerId: string, actorId: string, { cursor: value, limit }: DrivePageQuery, itemId?: string) {
+  const scope = cursorScope(itemId === undefined ? [ownerId, "activity"] : [actorId, ownerId, itemId, "activity"]);
+  const cursor = decodeCursor(value, scope, "updated");
+  const bound = cursor
+    ? sql`AND (occurred_at, id) < (${cursor.key}::text::timestamptz, ${cursor.id}::uuid)`
+    : sql``;
+  const item = itemId === undefined ? sql`` : sql`AND item_id = ${itemId} AND action IN ${sql(visibleItemActions)}`;
+  const rows = await sql<ActivityRow[]>`
+    SELECT id, actor_id AS "actorId", item_id AS "itemId", item_name AS "itemName", action, details,
+      occurred_at AS "occurredAt",
+      to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorKey"
+    FROM drive_activity WHERE owner_id = ${ownerId} ${item} ${bound}
+    ORDER BY occurred_at DESC, id DESC LIMIT ${limit + 1}
+  `;
+  return cursorPage(rows, limit, scope, ({ id, actorId, itemId, itemName, action, details, occurredAt }) => ({
+    id, actorId, itemId, itemName, action, details, occurredAt: occurredAt.toISOString(),
+  }));
+}
+
 export function createDriveReads(database: Database) {
   return {
     get(actorId: string, id: string) {
@@ -177,22 +201,18 @@ export function createDriveReads(database: Database) {
     search(ownerId: string, query: DriveSearchQuery) {
       return scanItems(database, ownerId, { ...query, view: "search" });
     },
-    async activity(ownerId: string, { cursor: value, limit }: DrivePageQuery) {
-      const scope = cursorScope([ownerId, "activity"]);
-      const cursor = decodeCursor(value, scope, "updated");
-      const bound = cursor
-        ? database`AND (occurred_at, id) < (${cursor.key}::text::timestamptz, ${cursor.id}::uuid)`
-        : database``;
-      const rows = await database<ActivityRow[]>`
-        SELECT id, actor_id AS "actorId", item_id AS "itemId", item_name AS "itemName", action, details,
-          occurred_at AS "occurredAt",
-          to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorKey"
-        FROM drive_activity WHERE owner_id = ${ownerId} ${bound}
-        ORDER BY occurred_at DESC, id DESC LIMIT ${limit + 1}
-      `;
-      return cursorPage(rows, limit, scope, ({ id, actorId, itemId, itemName, action, details, occurredAt }) => ({
-        id, actorId, itemId, itemName, action, details, occurredAt: occurredAt.toISOString(),
-      }));
+    activity: (ownerId: string, query: DrivePageQuery) => readActivity(database, ownerId, ownerId, query),
+    itemActivity(actorId: string, itemId: string, query: DrivePageQuery) {
+      return database.begin("isolation level repeatable read read only", async (sql) => {
+        const access = await requireDriveAccess(sql, actorId, itemId);
+        const page = await readActivity(sql, access.ownerId, actorId, query, itemId);
+        const items: ItemActivityEvent[] = page.items.map((event) => ({
+          id: event.id, action: event.action, occurredAt: event.occurredAt,
+          actor: event.actorId === actorId ? "you" : event.actorId === null ? "system" : "member",
+          versionNumber: typeof event.details.versionNumber === "number" ? event.details.versionNumber : null,
+        }));
+        return { items, nextCursor: page.nextCursor };
+      });
     },
   };
 }

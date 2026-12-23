@@ -31,6 +31,10 @@ export function registerDriveRoutes(
     return { items: await repository.breadcrumbs(await owner(request), id(request)) };
   });
 
+  app.get(`${item}/activity`, async (request) => {
+    return repository.itemActivity(await owner(request), id(request), parseInput(drivePageSchema, request.query));
+  });
+
   app.post(`${drive}/folders`, async (request, reply) => {
     const folder = await repository.createFolder(await owner(request), parseInput(createFolderSchema, request.body));
     return reply.code(201).send({ item: folder });

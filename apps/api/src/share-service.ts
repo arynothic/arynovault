@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SharingRepository } from "@cloudvault/db";
-import { textPreviewMaxBytes, type CreateShareLinkInput, type PreviewKind, type RedeemShareLinkInput } from "@cloudvault/shared";
+import { textPreviewMaxBytes, type CreateShareLinkInput, type PreviewKind, type RedeemShareLinkInput, type ShareRedemption } from "@cloudvault/shared";
 import type { VersionStorage } from "@cloudvault/storage";
 import { ApiError } from "./errors";
 import type { PasswordService } from "./passwords";
@@ -33,7 +33,7 @@ export function createShareService(
       return { token, link: await repository.createLink(ownerId, itemId, input, tokenDigest(token), hash) };
     },
     /** Only the scoped object selected by the live link check may become a storage URL. */
-    async redeem(actorId: string | null, input: RedeemShareLinkInput) {
+    async redeem(actorId: string | null, input: RedeemShareLinkInput): Promise<ShareRedemption> {
       const digest = tokenDigest(input.token);
       const challenge = await repository.linkChallenge(digest);
       if (challenge.audience === "private" && actorId === null) {
