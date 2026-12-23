@@ -69,6 +69,8 @@ In a writable folder, choose **Upload files** or drop files into the workspace. 
 
 Run `bun run check` for lint, type checks, and unit tests. With Compose running, use `bun run test:e2e` for upload recovery, version restore, share revocation, and thumbnail generation. Run `bun run test:integration` with the host connection variables filled in to exercise the infrastructure suites. [Testing commands and prerequisites](docs/operations.md#testing-and-troubleshooting)
 
+GitHub Actions runs the checks, builds, Compose integration suites, and full-stack smoke test on pull requests and pushes to `main`. The workflow can also run manually from the Actions tab. [CloudVault CI workflow](.github/workflows/ci.yml)
+
 ## Milestones
 
 - [x] Phase 0. Planning, workspace scaffold, and tooling

@@ -137,6 +137,8 @@ The integration command exercises migrations, auth, concurrent folder moves, sig
 
 The stack smoke scenario starts at `WEB_ORIGIN` and traverses the published web, API, and S3 endpoints. It creates a disposable account, sends an unacknowledged part of a 21 MiB upload, reconciles storage, resumes, and checks idempotent completion. It publishes a second version, restores the first as the third, and matches the SHA-256 digest of each download. It verifies the worker's measured checksum and WebP, then redeems and revokes a preview-only link. Cleanup deletes its files and ends its session. The generated account remains in the local database. [Smoke scenario](../tests/e2e/stack.ts)
 
+The GitHub Actions workflow runs two jobs on pull requests, pushes to `main`, and manual dispatch. **Checks and builds** runs lint, type checks, unit tests, and production builds. **Compose integration and smoke tests** generates disposable local credentials, starts the complete stack, runs both infrastructure suites, and tears down the runner's test volumes. Service logs are shown on failure. The workflow pins actions to commit SHAs and uses read-only repository permissions. [Workflow](../.github/workflows/ci.yml) · [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+
 - **Database connection refused.** Check `docker compose ps postgres`, then compare the URL's host and port with the service binding.
 - **Database authentication failed.** The PostgreSQL image applies initialization variables to a fresh data directory. Use the credentials that initialized the existing volume.
 - **Bucket does not exist.** Run `docker compose run --rm --build --no-deps minio-init` after MinIO is healthy.
